@@ -75,6 +75,24 @@ class LongTextEditor(_Base):
     def action_save(self) -> None:
         self.dismiss(self.query_one("#area", TextArea).text.strip("\n"))
 
+    def action_cancel(self) -> None:
+        confirm_discard(self, self.query_one("#area", TextArea).text != self.value, None)
+
+
+def confirm_discard(screen: ModalScreen, changed: bool, result) -> None:
+    """Close `screen` with `result`, asking first when the text in it was changed."""
+    from .modals import Confirm
+
+    if not changed:
+        screen.dismiss(result)
+        return
+
+    def answered(yes: bool) -> None:
+        if yes:
+            screen.dismiss(result)
+
+    screen.app.push_screen(Confirm("Throw away what you typed?", "Discard"), answered)
+
 
 DATE_EXAMPLES = (
     "Year, month or day: 1850 · 1850-03 · 1850-03-15\n"
@@ -169,7 +187,11 @@ class ChoiceEditor(_Base):
                 matches += 1
         choices.add_options(rows)
         if rows:
-            choices.highlighted = 1 if (self.free and typed.strip() and matches) else 0
+            # Enter keeps what was typed unless it is exactly one of the options ("Lon" must not become "London, England")
+            exact = None
+            if self.free and typed.strip():
+                exact = next((i for i, v in enumerate(self._values) if i > 0 and v.casefold() == typed.strip().casefold()), None)
+            choices.highlighted = exact or 0
         elif not typed.strip():
             choices.highlighted = None
         if not typed.strip() and self.value in [v for v, _ in self.options]:

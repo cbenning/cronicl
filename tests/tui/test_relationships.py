@@ -672,3 +672,23 @@ def test_adding_a_child_who_is_already_an_adoptive_child_changes_nothing(tmp_pat
         return ok, staged(app) == before
 
     assert drive(tmp_path, script) == (True, True)
+
+
+def test_quit_on_the_diff_screen_does_not_stack_a_second_diff(tmp_path):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        from cronicl.tui.screens.diff import DiffScreen
+
+        await open_person(pilot, app, "lovelace-ada")
+        stage_sex(app)
+        await pilot.press("ctrl+q")
+        await pilot.pause()
+        await pilot.press("ctrl+q")
+        await pilot.pause()
+        diffs = sum(isinstance(s, DiffScreen) for s in app.screen_stack)
+        await pilot.press("n")
+        await pilot.pause()
+        return diffs, screen_name(app)
+
+    assert drive(tmp_path, script) == (1, "PersonScreen")

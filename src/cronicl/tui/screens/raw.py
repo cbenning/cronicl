@@ -9,6 +9,7 @@ from textual.widgets import Label, TextArea
 
 from ...core.recordedit import EditRefused, record_text, replace_record
 from ..session import Unreadable
+from .editors import confirm_discard
 
 
 class RawScreen(ModalScreen[bool]):
@@ -19,9 +20,10 @@ class RawScreen(ModalScreen[bool]):
         self.session, self.key, self.source = session, key, source
 
     def compose(self) -> ComposeResult:
+        self.original = record_text(self.session.staged[self.source], self.key)
         with Vertical(classes="dialog wide tall"):
             yield Label(f"{self.key}  ·  {self.source}", classes="dialog-title")
-            yield TextArea(record_text(self.session.staged[self.source], self.key), id="area", language="yaml")
+            yield TextArea(self.original, id="area", language="yaml")
             yield Label("", id="raw-error")
             yield Label("Ctrl+S saves (the record is checked first) · Esc cancels", classes="hint")
 
@@ -44,4 +46,4 @@ class RawScreen(ModalScreen[bool]):
         self.dismiss(True)
 
     def action_cancel(self) -> None:
-        self.dismiss(False)
+        confirm_discard(self, self.query_one("#area", TextArea).text != self.original, False)

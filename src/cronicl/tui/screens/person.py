@@ -272,12 +272,23 @@ class PersonScreen(Screen):
         self._stage(source, build, row.path)
 
     def _jump_to(self, issue) -> None:
+        if self._highlight_issue(issue):
+            return
+        owners = self.family.owners(issue)  # a couple record belongs to both partners; its rows show once expanded
+        partner = next((p for p in owners if p != self.pid and p not in self.expanded), None) if self.pid in owners else None
+        if partner is not None:
+            self.expanded.add(partner)
+            self.rebuild()
+            self._highlight_issue(issue)
+
+    def _highlight_issue(self, issue) -> bool:
         widget = self.query_one("#record", OptionList)
         for i in range(widget.option_count):
             target = self.targets.get(widget.get_option_at_index(i).id)
             if target and target[0] in ("row", "couple_row") and any((p.code, p.line) == (issue.code, issue.line) for p in target[-1].problems):
                 widget.highlighted = i
-                return
+                return True
+        return False
 
     def action_warnings(self) -> None:
         self.app.open_warnings()
