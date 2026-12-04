@@ -86,13 +86,20 @@
     return { lines: lines, truncated: truncated };
   }
 
+  // An address typed or pasted by hand can hold a broken escape ("%E0%A4%A"): keep it as written, so it simply
+  // names nobody, instead of throwing.
+  function decodePart(part) {
+    try { return decodeURIComponent(part); } catch (e) { return part; }
+  }
+
   // The in-page address of each page's view. The tree page: nothing is everyone, `#<id>` selects a person and
-  // `#focus/<id>` shows one person's line. The timeline page: `#<id>` is that person's row. Old single-page
-  // forms (`#/tree/<id>`, `#/focus/<id>`, `#/timeline/<id>`) still parse.
+  // `#focus/<id>` shows one person's line (`#focus` alone is everyone). The timeline page: `#<id>` is that
+  // person's row. Old single-page forms (`#/tree/<id>`, `#/focus/<id>`, `#/timeline/<id>`) still parse.
   function parseRoute(hash, page) {
-    var parts = String(hash || '').replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+    var parts = String(hash || '').replace(/^#\/?/, '').split('/').filter(Boolean).map(decodePart);
     var bare = page === 'timeline' ? 'timeline' : 'tree';
     if (!parts.length) return { view: bare, id: null };
+    if (parts[0] === 'focus' && !parts[1]) return { view: 'tree', id: null };
     if (parts[0] === 'tree' || parts[0] === 'timeline' || parts[0] === 'focus') {
       return { view: parts[0], id: parts[1] || null };
     }
@@ -381,6 +388,56 @@
     return via ? 'half-sibling via ' + via : 'half-sibling';
   }
 
+  // Ids come from addresses, so "constructor" must not find what every plain object inherits.
+  function hasOwn(obj, key) {
+    return obj !== null && obj !== undefined && Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  // Every word of the query in the text, any order, ignoring case: the fallback when site.js is not loaded.
+  function plainMatches(query, text) {
+    var hay = String(text).toLowerCase();
+    return String(query).toLowerCase().split(/\s+/).filter(Boolean).every(function (w) { return hay.indexOf(w) !== -1; });
+  }
+
+  // The people whose name matches a search, with the People page's matcher (`croniclSite.matches`) when given.
+  function searchPeople(index, query, matches, limit) {
+    if (!index || !String(query || '').trim()) return [];
+    var match = matches || plainMatches;
+    return index.filter(function (p) { return match(query, p.name); }).slice(0, limit || 10);
+  }
+
+  // A link in a bio, read the way the person's own page reads it: `base` is that page's absolute address.
+  function resolveRef(ref, base) {
+    if (!ref) return ref;
+    try { return new URL(ref, base).href; } catch (e) { return ref; }
+  }
+
+  // How far an arrow key moves the tree: the content moves against the arrow, so the view travels with it.
+  var ARROWS = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+  function arrowPan(key, step) {
+    if (!hasOwn(ARROWS, key)) return null;
+    return { dx: ARROWS[key][0] * step || 0, dy: ARROWS[key][1] * step || 0 };
+  }
+
+  // The next highlighted search result for an arrow key; -1 is none, and the ends wrap round.
+  function stepActive(index, delta, count) {
+    if (!count) return -1;
+    if (index < 0) return delta > 0 ? 0 : count - 1;
+    return (((index + delta) % count) + count) % count;
+  }
+
+  // What a tree node says, as its tooltip and to a screen reader.
+  function nodeLabel(info, linEntry) {
+    return info.name + (info.years ? ' (' + info.years + ')' : '') +
+      (linEntry ? ' · ' + generationLabel(linEntry.d) + (linEntry.partner ? ' (partner)' : '') : '');
+  }
+
+  // A view's keyboard shortcuts apply when focus is inside it or nowhere in particular, never in the panel or search.
+  function ownsKeys(target, container, doc) {
+    if (!target || target === doc || target === doc.body || target === doc.documentElement) return true;
+    return !!container && container.contains(target);
+  }
+
   // ------------------------------------------------------------------ browser app
 
   function init() {
@@ -434,6 +491,9 @@
       colourMode: savedColourMode()
     };
     var people = new Map();
+    // Keyboard focus: where it goes back to when the panel closes, and a request to move it into the next panel shown.
+    var panelReturn = null;
+    var wantFocus = null;
 
     // ---------------------------------------------------------------- navigation
 
@@ -491,6 +551,7 @@
       } else {
         timeline.show(r.id);
       }
+      wantFocus = null; // only for the panel this route opened, if it opened one
     }
 
     // ---------------------------------------------------------------- side panel
@@ -537,6 +598,9 @@
     }
 
     function closePanel() {
+      var hadFocus = panel.contains(document.activeElement);
+      var back = panelReturn;
+      panelReturn = null;
       state.selected = null;
       panel.hidden = true;
       panel.textContent = '';
@@ -544,6 +608,7 @@
       timeline.refresh();
       // deselecting leaves a person's line for the whole tree, and drops a selected person from a tree address
       if (state.view === 'focus' || (state.view === 'tree' && parseRoute(location.hash, PAGE).id)) go('tree', null);
+      if (back && hadFocus) back();
     }
 
     // The kinship line in the panel: how this person relates to the viewer ("Your grandmother").
@@ -579,6 +644,7 @@
       var titleBox = document.createElement('div');
       titleBox.className = 'panel-title';
       var title = document.createElement('h2');
+      title.tabIndex = -1;
       title.textContent = (people.get(id) || { name: id }).name;
       titleBox.appendChild(title);
       var close = document.createElement('button');
@@ -594,6 +660,12 @@
       var body = document.createElement('div');
       body.textContent = 'Loading…';
       panel.appendChild(body);
+      if (wantFocus) {
+        // chosen from the keyboard: carry focus into the panel, and back to where it came from when it closes
+        panelReturn = wantFocus;
+        wantFocus = null;
+        title.focus();
+      }
       fetch(ROOT + 'data/people/' + id + '.json')
         .then(function (r) { return r.json(); })
         .then(function (p) {
@@ -638,7 +710,17 @@
           if (p.bodyHtml) {
             var bio = document.createElement('div');
             bio.className = 'bio';
-            bio.innerHTML = p.bodyHtml;
+            // The bio was written for the person's own page: read its relative links and images from there. A
+            // template is inert, so nothing loads from the wrong address first.
+            var parsed = document.createElement('template');
+            parsed.innerHTML = p.bodyHtml;
+            var pageBase = new URL(ROOT + 'p/' + id + '/', location.href).href;
+            Array.prototype.forEach.call(parsed.content.querySelectorAll('[href], [src]'), function (el) {
+              ['href', 'src'].forEach(function (attr) {
+                if (el.hasAttribute(attr)) el.setAttribute(attr, resolveRef(el.getAttribute(attr), pageBase));
+              });
+            });
+            bio.appendChild(parsed.content);
             body.appendChild(bio);
             var more = link(ROOT + 'p/' + id + '/', 'Read more');
             more.className = 'read-more';
@@ -747,7 +829,8 @@
           else mark = ' dim';
         }
         if (id === focusId) mark += ' focus';
-        var g = svgEl('g', { 'class': 'node' + mark, 'data-id': id });
+        var label = nodeLabel(info, linEntry);
+        var g = svgEl('g', { 'class': 'node' + mark, 'data-id': id, tabindex: 0, role: 'button', 'aria-label': label });
         if (linEntry) shade(g, linEntry.d);
         g.appendChild(svgEl('rect', { x: n.x, y: n.y, width: n.w, height: n.h, rx: 6 }));
         var box = nodeTextBox(n, !!info.image);
@@ -762,8 +845,7 @@
         }
         var wrapped = wrapName(info.name, box.width, measureName, 2);
         var tip = svgEl('title');
-        tip.textContent = info.name + (info.years ? ' (' + info.years + ')' : '') +
-          (linEntry ? ' · ' + generationLabel(linEntry.d) + (linEntry.partner ? ' (partner)' : '') : '');
+        tip.textContent = label;
         g.appendChild(tip);
         var top = wrapped.lines.length > 1 ? n.y + 20 : n.y + 26;
         wrapped.lines.forEach(function (line, i) {
@@ -787,10 +869,12 @@
         }
         g.addEventListener('click', function (e) {
           e.stopPropagation();
-          if (!moved) select(id, false, false);
+          // the second click of a double-click is the dblclick's business
+          if (!moved && !(e.detail > 1)) select(id, false, false, true);
         });
         g.addEventListener('dblclick', function (e) {
           e.stopPropagation();
+          clearTimeout(zoomTimer);
           go('focus', id);
         });
         return g;
@@ -847,9 +931,14 @@
       // group labels are text in layout units too: keep them readable when the tree is fitted
       function labelSize() { return Math.min(64, Math.max(14, 13 / scale)); }
 
+      // The tree's box on screen, measured once rather than on every pointer move; a resize forgets it.
+      var box = null;
+      function svgBox() { return box || (box = treeSvg.getBoundingClientRect()); }
+      function remeasure() { box = null; return svgBox(); }
+
       function render() {
         if (!grid) return;
-        var r = treeSvg.getBoundingClientRect();
+        var r = svgBox();
         var margin = 200;
         var view = {
           x: -tx / scale - margin,
@@ -860,6 +949,8 @@
         var want = queryGrid(grid, view);
         live.forEach(function (el, key) {
           if (!want.has(key)) {
+            // a focused person panned out of view hands focus to the tree, so the arrow keys keep working
+            if (el === document.activeElement) treeSvg.focus({ preventScroll: true });
             el.remove();
             live.delete(key);
           }
@@ -934,7 +1025,20 @@
         });
       }
 
+      // Pan and pinch move faster than the screen redraws: draw once per frame.
+      var frame = 0;
+      function renderSoon() {
+        if (frame) return;
+        frame = requestAnimationFrame(function () {
+          frame = 0;
+          render();
+        });
+      }
+
       function rebuild() {
+        // every node is drawn again: keep keyboard focus on the same person
+        var active = document.activeElement;
+        var focusedId = active && active.classList && active.classList.contains('node') && treeSvg.contains(active) ? active.getAttribute('data-id') : null;
         var target = state.selected;
         var known = target && state.layout && nodes.has(target);
         lin = known && state.colourMode === 'lineage' ? lineageFor(state.layout, target) : null;
@@ -944,10 +1048,13 @@
         live.forEach(function (el) { el.remove(); });
         live.clear();
         render();
+        if (focusedId !== null) (live.get('n:' + focusedId) || treeSvg).focus({ preventScroll: true });
       }
 
+      function nodeEl(id) { return live.get('n:' + id) || null; }
+
       function fit() {
-        var r = treeSvg.getBoundingClientRect();
+        var r = remeasure();
         var b = state.layout.bounds;
         scale = Math.max(MIN_SCALE, Math.min(r.width / b.w, r.height / b.h, 1));
         if (!isFinite(scale) || scale <= 0) scale = 1;
@@ -958,28 +1065,45 @@
       function centerOn(id) {
         var n = nodes.get(id);
         if (!n) return;
-        var r = treeSvg.getBoundingClientRect();
+        var r = remeasure();
         // on a phone the person's sheet covers the bottom 60% of the screen: centre in what is left above it
         var visible = window.matchMedia && window.matchMedia('(max-width: 40rem)').matches ? Math.max(80, window.innerHeight * 0.4 - r.top) : r.height;
         tx = r.width / 2 - (n.x + n.w / 2) * scale;
         ty = visible / 2 - (n.y + n.h / 2) * scale;
       }
 
-      function select(id, center, fromRoute) {
+      // How long a second click may take to make a double-click.
+      var DBLCLICK_MS = 400;
+      var zoomTimer = 0;
+
+      // `fromClick`: a click may be the first half of a double-click, so zooming in on the person waits until the
+      // second click can no longer come; zooming at once would move them from under it.
+      function select(id, center, fromRoute, fromClick) {
         if (!nodes.has(id)) return;
+        clearTimeout(zoomTimer);
         state.selected = id;
         if (!fromRoute && !focusId) {
           var target = routeHash('tree', id);
           if (location.hash !== target) history.replaceState(null, '', target);
         }
+        updateTreeTab(id);
+        // the panel narrows the tree, so it is shown before anything measures where the middle is
+        showPanel(id);
         if (scale < READABLE_SCALE) {
-          scale = 1;
-          center = true;
+          if (fromClick) {
+            zoomTimer = setTimeout(function () {
+              if (state.selected !== id || !nodes.has(id) || scale >= READABLE_SCALE) return;
+              scale = 1;
+              centerOn(id);
+              rebuild();
+            }, DBLCLICK_MS);
+          } else {
+            scale = 1;
+            center = true;
+          }
         }
         if (center) centerOn(id);
-        updateTreeTab(id);
         rebuild();
-        showPanel(id);
       }
 
       function clearSelection() {
@@ -1022,12 +1146,12 @@
       // that is zero, so it is worked out again the first time the tree is shown.
       var viewPending = false;
       function applyOpeningView() {
-        var box = treeSvg.getBoundingClientRect();
-        viewPending = box.width === 0 || box.height === 0;
+        var size = remeasure();
+        viewPending = size.width === 0 || size.height === 0;
         if (viewPending) return;
         var target = nodes.get(focusId || state.selected || '') || null;
-        var view = target ? initialView(state.layout.bounds, { w: box.width, h: box.height }, target)
-          : fitView(state.layout.bounds, { w: box.width, h: box.height });
+        var view = target ? initialView(state.layout.bounds, { w: size.width, h: size.height }, target)
+          : fitView(state.layout.bounds, { w: size.width, h: size.height });
         scale = view.scale;
         tx = view.tx;
         ty = view.ty;
@@ -1108,12 +1232,28 @@
           fullLayout = loaded[0];
           state.index = loaded[1];
           state.index.forEach(function (p) { people.set(p.id, p); });
+          return true;
+        }, function () {
+          loading = null; // the next visit to the tree asks again
+          if (!loadError) {
+            loadError = document.createElement('p');
+            loadError.className = 'error';
+            loadError.textContent = 'Could not load the tree data.';
+            treeSvg.insertAdjacentElement('afterend', loadError);
+          }
+          return false;
+        }).then(function (ok) {
+          // outside the handler above, so a fault in drawing is never reported as the data failing to load
+          if (!ok) return;
+          if (loadError) {
+            loadError.remove();
+            loadError = null;
+          }
           useLayout(fullLayout);
           route();
-        }).catch(function () {
-          treeSvg.insertAdjacentHTML('afterend', '<p class="error">Could not load the tree data.</p>');
         });
       }
+      var loadError = null;
 
       // Active pointers on the tree: one pans, two pinch.
       var pointers = new Map();
@@ -1124,19 +1264,22 @@
         return { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
       }
 
-      function applyView(v) {
+      function applyView(v, soon) {
         scale = v.scale;
         tx = v.tx;
         ty = v.ty;
-        render();
+        if (soon) renderSoon();
+        else render();
       }
 
       function zoomBy(factor) {
-        var r = treeSvg.getBoundingClientRect();
+        var r = svgBox();
         applyView(zoomAt({ scale: scale, tx: tx, ty: ty }, factor, r.width / 2, r.height / 2));
       }
 
       treeSvg.addEventListener('pointerdown', function (e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return; // right and middle buttons are not a pan
+        if (!pointers.size) remeasure();
         pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         moved = false;
         if (pointers.size === 1) {
@@ -1147,12 +1290,17 @@
         }
       });
       window.addEventListener('pointermove', function (e) {
-        if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (!pointers.has(e.pointerId)) return;
+        if (e.pointerType === 'mouse' && e.buttons === 0) {
+          releasePointer(e); // the button came up outside the window and the pointerup never arrived
+          return;
+        }
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (pointers.size >= 2) {
           var s = spread();
-          var r = treeSvg.getBoundingClientRect();
+          var r = svgBox();
           if (pinchDist > 0 && s.dist > 0) {
-            applyView(zoomAt({ scale: scale, tx: tx, ty: ty }, s.dist / pinchDist, s.x - r.left, s.y - r.top));
+            applyView(zoomAt({ scale: scale, tx: tx, ty: ty }, s.dist / pinchDist, s.x - r.left, s.y - r.top), true);
           }
           pinchDist = s.dist;
           moved = true;
@@ -1163,9 +1311,10 @@
         if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
         tx = drag.tx + dx;
         ty = drag.ty + dy;
-        render();
+        renderSoon();
       });
       function releasePointer(e) {
+        if (!pointers.has(e.pointerId)) return;
         pointers.delete(e.pointerId);
         pinchDist = 0;
         if (pointers.size === 1) {
@@ -1183,9 +1332,27 @@
       });
       treeSvg.addEventListener('wheel', function (e) {
         e.preventDefault();
-        var r = treeSvg.getBoundingClientRect();
-        applyView(zoomAt({ scale: scale, tx: tx, ty: ty }, Math.exp(-wheelPixels(e.deltaY, e.deltaMode, r.height) * 0.0015), e.clientX - r.left, e.clientY - r.top));
+        var r = svgBox();
+        applyView(zoomAt({ scale: scale, tx: tx, ty: ty }, Math.exp(-wheelPixels(e.deltaY, e.deltaMode, r.height) * 0.0015), e.clientX - r.left, e.clientY - r.top), true);
       }, { passive: false });
+      // Enter or Space on a person selects them; the arrow keys pan while the tree has focus.
+      treeSvg.addEventListener('keydown', function (e) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        var node = e.target && e.target.closest ? e.target.closest('.node') : null;
+        if (node && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          var id = node.getAttribute('data-id');
+          wantFocus = function () { (nodeEl(id) || treeSvg).focus(); };
+          select(id, false, false);
+          return;
+        }
+        var pan = arrowPan(e.key, 80);
+        if (!pan) return;
+        e.preventDefault();
+        tx += pan.dx;
+        ty += pan.dy;
+        renderSoon();
+      });
       controls.addEventListener('click', function (e) {
         var act = e.target && e.target.getAttribute && e.target.getAttribute('data-act');
         if (act === 'zoom-in') zoomBy(ZOOM_STEP);
@@ -1207,7 +1374,17 @@
           render();
         }
       });
-      window.addEventListener('resize', function () { if (state.view === 'tree' || state.view === 'focus') render(); });
+      window.addEventListener('resize', function () {
+        box = null;
+        if (state.view === 'tree' || state.view === 'focus') render();
+      });
+      // the panel and the focus bar change the tree's size without resizing the window
+      if (root.ResizeObserver) {
+        new root.ResizeObserver(function () {
+          box = null;
+          renderSoon();
+        }).observe(treeSvg);
+      }
 
       return {
         ensure: ensure,
@@ -1216,6 +1393,7 @@
         showFocus: showFocus,
         showFull: showFull,
         has: has,
+        nodeEl: nodeEl,
         refresh: function () { if (state.layout) rebuild(); }
       };
     })();
@@ -1446,7 +1624,7 @@
         controls.appendChild(button('tl-right', '▶', 'Later (→)', function () { panBy(-viewWidth() * 0.25); }));
         controls.appendChild(button('tl-zoom-out', '−', 'Zoom out (-)', function () { zoomBy(1 / 1.4); }));
         controls.appendChild(button('tl-zoom-in', '+', 'Zoom in (+)', function () { zoomBy(1.4); }));
-        controls.appendChild(button('tl-fit', 'Fit', 'Fit everything (Home)', function () {
+        controls.appendChild(button('tl-fit', 'Fit', 'Fit everything (0)', function () {
           fit();
           render();
         }));
@@ -1502,6 +1680,12 @@
 
       function show(id) {
         focus = id;
+        if (!id) {
+          // an address naming nobody: nobody is selected
+          state.selected = null;
+          panel.hidden = true;
+          panel.textContent = '';
+        }
         if (!state.timeline) {
           if (loading) return;
           loading = Promise.all([
@@ -1513,15 +1697,17 @@
               state.index = loaded[1];
               state.index.forEach(function (p) { people.set(p.id, p); });
             }
-            loading = null;
-            show(focus);
-          }).catch(function () {
-            loading = null;
+            return true;
+          }, function () {
             tlHead.textContent = 'Could not load the timeline data.';
+            return false;
+          }).then(function (ok) {
+            loading = null;
+            if (ok) show(focus); // outside the handler above, so a fault in drawing is not reported as a failed load
           });
           return;
         }
-        if (focus && !state.timeline.people[focus]) {
+        if (focus && !hasOwn(state.timeline.people, focus)) {
           tlHead.textContent = 'No such person: ' + focus;
           ready = false;
           return;
@@ -1596,8 +1782,8 @@
 
       document.addEventListener('keydown', function (e) {
         if (state.view !== 'timeline' || e.altKey || e.ctrlKey || e.metaKey) return;
-        var tag = e.target && e.target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        // not while the panel, the search or the site header has focus: their own keys come first
+        if (!ownsKeys(e.target, tlSection, document)) return;
         var handled = true;
         if (e.key === 'ArrowLeft') panBy(viewWidth() * 0.2);
         else if (e.key === 'ArrowRight') panBy(-viewWidth() * 0.2);
@@ -1607,7 +1793,10 @@
         else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.4);
         else if (e.key === 'Home') centerOnYear(bounds.min + (viewWidth() / 2) / pxPerYear);
         else if (e.key === 'End') centerOnYear(bounds.max - (viewWidth() / 2) / pxPerYear);
-        else handled = false;
+        else if (e.key === '0') {
+          fit();
+          render();
+        } else handled = false;
         if (handled) e.preventDefault();
       });
 
@@ -1632,30 +1821,74 @@
 
     // ---------------------------------------------------------------- search
 
+    // The search is a combobox: the list is its listbox, the arrow keys move through it and Enter picks.
+    var shownPeople = [];
+    var activeResult = -1;
+
+    function setActive(i) {
+      activeResult = i;
+      Array.prototype.forEach.call(results.children, function (li, j) { li.setAttribute('aria-selected', String(j === i)); });
+      var li = i >= 0 ? results.children[i] : null;
+      if (li) {
+        search.setAttribute('aria-activedescendant', li.id);
+        if (li.scrollIntoView) li.scrollIntoView({ block: 'nearest' });
+      } else {
+        search.removeAttribute('aria-activedescendant');
+      }
+    }
+
+    function closeResults() {
+      results.hidden = true;
+      search.setAttribute('aria-expanded', 'false');
+      setActive(-1);
+    }
+
+    function pick(p) {
+      closeResults();
+      search.value = '';
+      wantFocus = function () { search.focus(); };
+      if (state.view === 'focus' && tree.has(p.id)) tree.select(p.id, true, false);
+      else go(state.view, p.id);
+    }
+
     function showResults(query) {
       results.textContent = '';
-      var q = query.trim().toLowerCase();
-      if (!q || !state.index) {
-        results.hidden = true;
-        return;
-      }
-      state.index.filter(function (p) { return p.name.toLowerCase().indexOf(q) !== -1; }).slice(0, 10).forEach(function (p) {
+      shownPeople = searchPeople(state.index, query, root.croniclSite && root.croniclSite.matches, 10);
+      shownPeople.forEach(function (p, i) {
         var li = document.createElement('li');
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = p.name + (p.years ? ' (' + p.years + ')' : '');
-        b.addEventListener('click', function () {
-          results.hidden = true;
-          search.value = '';
-          if (state.view === 'focus' && tree.has(p.id)) tree.select(p.id, true, false);
-          else go(state.view, p.id);
-        });
-        li.appendChild(b);
+        li.id = 'result-' + i;
+        li.setAttribute('role', 'option');
+        li.setAttribute('aria-selected', 'false');
+        li.textContent = p.name + (p.years ? ' (' + p.years + ')' : '');
+        // keep focus in the search box, so it does not blur and close the list before the click lands
+        li.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        li.addEventListener('click', function () { pick(p); });
         results.appendChild(li);
       });
-      results.hidden = results.childElementCount === 0;
+      activeResult = -1;
+      search.removeAttribute('aria-activedescendant');
+      results.hidden = !shownPeople.length;
+      search.setAttribute('aria-expanded', String(!results.hidden));
     }
     search.addEventListener('input', function () { showResults(search.value); });
+    search.addEventListener('keydown', function (e) {
+      var open = !results.hidden && shownPeople.length > 0;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!open) return;
+        e.preventDefault();
+        setActive(stepActive(activeResult, e.key === 'ArrowDown' ? 1 : -1, shownPeople.length));
+      } else if (e.key === 'Enter') {
+        if (!open) return;
+        e.preventDefault();
+        pick(shownPeople[activeResult >= 0 ? activeResult : 0]);
+      } else if (e.key === 'Escape') {
+        if (!open) return;
+        e.preventDefault();
+        e.stopPropagation(); // close the list, not the panel
+        closeResults();
+      }
+    });
+    search.addEventListener('blur', closeResults);
     search.addEventListener('focus', function () {
       if (!state.index && PAGE === 'tree') tree.ensure();
     });
@@ -1691,7 +1924,14 @@
     legendFor: legendFor,
     lineageFor: lineageFor,
     lineageShade: lineageShade,
-    generationLabel: generationLabel
+    generationLabel: generationLabel,
+    hasOwn: hasOwn,
+    searchPeople: searchPeople,
+    resolveRef: resolveRef,
+    arrowPan: arrowPan,
+    stepActive: stepActive,
+    nodeLabel: nodeLabel,
+    ownsKeys: ownsKeys
   };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
