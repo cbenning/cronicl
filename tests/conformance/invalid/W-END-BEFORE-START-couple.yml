@@ -1,0 +1,9 @@
+# expect: W-END-BEFORE-START@9
+a:
+  name: {given: A}
+b:
+  name: {given: B}
+a + b:
+  events:
+    - {type: marriage, date: 1950}
+    - {type: divorce, date: 1905}

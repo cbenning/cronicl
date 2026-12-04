@@ -397,7 +397,7 @@ Warnings, and the rest:
 | `W-FLOW-COMMA` | an empty key inside `{...}`: probably an unquoted comma (`place: London, England`) |
 | `W-BLANK` | a known key with no value |
 | `W-DUPLICATE-KEY` | the same key twice in one block; the later value wins |
-| `W-DATE-UNPARSED`, `W-DATE-SPAN`, `W-END-BEFORE-START` | a date that is not one of the forms above; a span where one date is meant; an end before its start |
+| `W-DATE-UNPARSED`, `W-DATE-SPAN`, `W-END-BEFORE-START` | a date that is not one of the forms above; a span where one date is meant; an end before its start, including a divorce or other ending dated before every marriage or other beginning of the couple |
 | `W-BAD-SEX` | `sex` is not `male`, `female`, `unknown` or `other` |
 | `W-LIVING-FALSE` | `living:` is not `true`; it is ignored (dates decide), so say `death: unknown` for someone who has died |
 | `W-EVENT-IS-FIELD`, `W-EVENT-ONCE`, `W-EVENT-PLACEMENT` | a birth or death in `events` (use the field); two burials or cremations; a marriage or divorce in a person's events (put it in the couple's record) |
