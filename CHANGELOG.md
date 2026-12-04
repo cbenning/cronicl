@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Fix: several actions in the terminal app crashed it, losing every change not yet written: saving raw text that
+  would leave the file unreadable, Ctrl+E on a partner with no couple record, a new child or parent that could not
+  be added, Ctrl+N in an empty `family/` folder (the first person now goes into `family/people.yml`), a proposed fix
+  that could not be applied, and `e` with an `$EDITOR` that does not exist. Each now shows a message instead. (#28)
+- Fix: pressing Enter twice quickly in the "Add a child" or "Add a parent" picker could add the same person twice.
+  (#29)
+- Fix: a new parent whose link was refused is no longer opened as if it had been linked.
+
 ## 1.4.1
 
 - Fix: in the terminal app, a person with children by more than one partner, or with some children recorded without
