@@ -126,7 +126,7 @@ none of them changes.
 | `rename OLD NEW [-a]` | Change a person's id everywhere it is used: the record key, `parents` and `adoptive-parents` lists, couple keys and `home` in `site.yml`. |
 | `edit mark-deceased ID... [-a]` | Write `death: unknown` for the named people (no date needed). All ids are validated first. |
 | `edit mark-living ID... [-a]` | Write `living: true` for the named people. |
-| `import-gedcom FILE [-a]` | One-time GEDCOM import into `family.yml`; archives the original file. |
+| `import-gedcom FILE [-a]` | One-time GEDCOM import into `family.yml`; archives the original file. Refuses (exit 2) when `family.yml` already has people or cannot be read, or the file has no people; the preview says so too. |
 | `export-gedcom [--out FILE] [--include-living] [--no-extra] [--ignore-errors]` | Write the family as a GEDCOM 5.5.1 file ([details](#gedcom-export)). Never changes your data; like `build`, it stops (exit 1) if `check` finds errors, unless `--ignore-errors`. |
 | `build [--out OUT] [--ignore-errors]` | Run `check`, then generate the static site (default `OUT` is `<dir>/out`). |
 | `serve [--out OUT] [--port N] [--ignore-errors]` | Build and serve locally. |
@@ -350,8 +350,9 @@ the person's page, in the side panel and as ticks on their bar in the timeline; 
 as facts. Known types read as words (`burial` is "buried", `immigration` "immigrated", `residence` "lived",
 `occupation` with a value "worked as Teacher"); others are shown as written. People treated as living under
 redaction never have events, notes or sources published. `import-gedcom` maps individual events and attributes
-(BAPM, CHR, CONF, BURI, CREM, IMMI, EMIG, NATU, RESI, OCCU, EDUC, RELI, NATI, GRAD, RETI, CENS, WILL, PROB) to
-`events:`; a family's MARR, DIV, ENGA and ANUL become events in the couple's record; whatever it cannot map goes to
+(BAPM, CHR, CONF, BURI, CREM, IMMI, EMIG, NATU, RESI, OCCU, EDUC, RELI, NATI, GRAD, RETI, CENS, WILL, PROB, and
+`EVEN` with a `TYPE`) to `events:`; a family's MARR, DIV, ENGA and ANUL, and an `EVEN` of type `civil-union`,
+`partnership`, `separation` or `end`, become events in the couple's record; whatever it cannot map goes to
 `archive/gedcom-extra.yml`, which nothing reads. Search also finds event places and values.
 
 ### Citations
@@ -722,9 +723,11 @@ an existing file.
   person, under `_`-prefixed tags where the importer maps the tag itself (an `AGE` line set aside under `BURI` comes
   back as `_BURI`, so it never becomes a second burial); lines that point at other records or belong to a family
   block are not written, and a warning counts them. `--no-extra` leaves them all out. Families, remarriages and
-  sources keep their shape. What GEDCOM 5.5.1 has no tag for does not come back as itself: couple events such as
-  `civil-union` and `separation`, a couple's other events such as `residence`, and your own event types such as
-  `pilgrimage`, are written as `EVEN` lines with a `TYPE`, and a re-import sets those aside in `archive/gedcom-extra.yml`. A `SOUR` with a `PAGE` becomes `cite`
+  sources keep their shape; an engagement followed by a marriage is one `FAM` with both events and the children.
+  What GEDCOM 5.5.1 has no tag for is written as an `EVEN` line with a `TYPE`: couple events such as `civil-union`,
+  `partnership` and `separation`, and your own event types such as `pilgrimage`, come back as themselves on
+  re-import. A couple's other events such as `residence` do not: a re-import sets those aside in
+  `archive/gedcom-extra.yml`. A `SOUR` with a `PAGE` becomes `cite`
   and the `PAGE` is kept with it in the same way.
 
 ## Map

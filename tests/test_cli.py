@@ -399,3 +399,85 @@ def test_init_does_not_add_family_yml_next_to_a_family_folder(tmp_path):
     assert main(["init", "--dir", str(tmp_path)]) == 0
     assert not (tmp_path / "family.yml").exists()
     assert main(["check", "--dir", str(tmp_path)]) == 0
+
+
+# User errors end in `error:` and exit 2, not a traceback (#38) --------------------------------------------------
+
+
+def _error(capsys):
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "Traceback" not in err
+    return err
+
+
+def test_import_reports_a_missing_or_folder_source(tmp_path, capsys):
+    run("init", "--dir", tmp_path)
+    capsys.readouterr()
+    assert run("import-gedcom", tmp_path / "nope.ged", "--dir", tmp_path) == 2
+    assert "nope.ged" in _error(capsys)
+    assert run("import-gedcom", tmp_path, "--dir", tmp_path) == 2
+    _error(capsys)
+
+
+def test_import_apply_into_a_missing_folder_is_an_error(tmp_path, sample_ged, capsys):
+    assert run("import-gedcom", sample_ged, "--dir", tmp_path / "missing", "--apply") == 2
+    _error(capsys)
+    assert not (tmp_path / "missing").exists()
+
+
+def test_import_refuses_a_file_with_no_people(tmp_path, capsys):
+    run("init", "--dir", tmp_path)
+    before = tree_files(tmp_path)
+    junk = tmp_path / "junk.ged"
+    junk.write_text("this is not a GEDCOM file\n", encoding="utf-8")
+    capsys.readouterr()
+    assert run("import-gedcom", junk, "--dir", tmp_path, "--apply") == 2
+    assert "no people" in _error(capsys)
+    assert tree_files(tmp_path) == {**before, "junk.ged": junk.read_bytes()}
+
+
+def test_import_dry_run_says_when_apply_would_refuse(tmp_path, sample_ged, capsys):
+    run("init", "--dir", tmp_path)
+    run("import-gedcom", sample_ged, "--dir", tmp_path, "--apply")
+    capsys.readouterr()
+    assert run("import-gedcom", sample_ged, "--dir", tmp_path) == 2
+    captured = capsys.readouterr()
+    assert "re-run with --apply" not in captured.out
+    assert captured.err.startswith("error: ") and "already has people" in captured.err
+
+
+def test_serve_reports_a_port_in_use_or_out_of_range(tmp_path, write_family, capsys):
+    import socket
+
+    write_family(tmp_path, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    assert run("serve", "--dir", tmp_path, "--out", out, "--port", "70000") == 2
+    assert "70000" in _error(capsys)
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        assert run("serve", "--dir", tmp_path, "--out", out, "--port", port) == 2
+        assert str(port) in _error(capsys)
+
+
+def test_export_to_stdout_writes_utf8_bytes_whatever_the_locale(tmp_path, write_family, monkeypatch):
+    import io
+    import sys
+
+    write_family(tmp_path, "a:\n  name: {given: Zoë, surname: Ågren}\n")
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", newline="\r\n"))
+    assert run("export-gedcom", "--dir", tmp_path) == 0
+    sys.stdout.flush()
+    data = raw.getvalue()
+    assert "Zoë /Ågren/".encode("utf-8") in data and b"\r\n" not in data
+
+
+def test_export_reports_an_unreadable_set_aside_file(tmp_path, write_family, capsys):
+    write_family(tmp_path, "a:\n  name: {given: A}\n")
+    (tmp_path / "archive").mkdir()
+    (tmp_path / "archive" / "gedcom-extra.yml").write_bytes(b"a: \xff\n")
+    capsys.readouterr()
+    assert run("export-gedcom", "--dir", tmp_path) == 2
+    assert "gedcom-extra.yml" in _error(capsys)

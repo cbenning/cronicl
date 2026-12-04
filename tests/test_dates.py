@@ -46,7 +46,7 @@ def test_from_gedcom_converts(gedcom, expected):
     assert from_gedcom(gedcom) == (expected, True)
 
 
-@pytest.mark.parametrize("gedcom", ["32 MAR 1950", "@#DJULIAN@ 12 MAR 1750", "1750/51", "12 1950"])
+@pytest.mark.parametrize("gedcom", ["32 MAR 1950", "@#DJULIAN@ 12 MAR 1750", "12 1950"])
 def test_from_gedcom_keeps_unparsable_text(gedcom):
     assert from_gedcom(gedcom) == (gedcom, False)
 

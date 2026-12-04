@@ -27,9 +27,10 @@ finds it; only the "married name" label is lost. Code: `_other_name` in `src/cro
 
 ### Note text shaped like `@word@` is read as a pointer on import
 
-A note that really contains text such as `@home@` is exported with the `@` doubled (`@@home@@`), which is correct, but
-a file written by another program that leaves it single is read as a pointer to a record and the text is lost. The
-GEDCOM rule says a literal `@` must be doubled, so files that follow it are not affected. Code: `_LINE` in
+A note that really contains text such as `@home@` is exported with the `@` doubled (`@@home@@`), which is correct and
+reads back as text. A file written by another program that leaves it single is read as a pointer to a `NOTE` record;
+when no such record exists, the line is set aside in `archive/gedcom-extra.yml` instead of becoming the note. The
+GEDCOM rule says a literal `@` must be doubled, so files that follow it are not affected. Code: `_is_pointer` in
 `src/cronicl/core/gedcom.py`.
 
 ### A `value` on an event that takes none is dropped without a warning
