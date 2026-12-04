@@ -2,19 +2,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import shutil
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 import jinja2
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import escapeHtml
 
 from ..core.dates import age_between, date_year, format_date, format_years, parse_date
 from .facts import fact_label
 from .focus import focus_people, focus_tree, hidden_counts
-from .galleries import gallery_config
+from .galleries import gallery_config, namesakes
 from .home import home_person
 from .kin import build_kin
 from .layout import compute_layout
@@ -34,7 +36,29 @@ from .sources import annotate, source_index
 from .timeline import build_timeline, event_text
 
 _PACKAGE = Path(__file__).parent
+
+
+def _inside_media(src: str | None) -> bool:
+    """True for a relative image path that stays inside media/ (`media/ada.jpg`), so the browser asks no other host."""
+    if not src or "\\" in src:
+        return False
+    parts = urlsplit(src)
+    if parts.scheme or parts.netloc:
+        return False
+    path = unquote(parts.path)
+    return not path.startswith("/") and posixpath.normpath(path).startswith("media/")
+
+
+def _image(self, tokens, idx, options, env) -> str:
+    """An image from anywhere else (a tracking pixel, say) is written as its alt text: the site makes no external requests."""
+    token = tokens[idx]
+    if _inside_media(token.attrGet("src")):
+        return self.image(tokens, idx, options, env)
+    return escapeHtml(self.renderInlineAsText(token.children or [], options, env))
+
+
 _markdown = MarkdownIt("commonmark", {"html": False})
+_markdown.add_render_rule("image", _image)
 
 
 @dataclass
@@ -122,11 +146,8 @@ def partnership_text(type_, start, end, end_reason, place) -> str:
 
 
 def _partnership(entry) -> dict:
-    return {
-        "type": entry.type, "start": entry.start, "end": entry.end, "end_reason": entry.end_reason,
-        "place": entry.place, "note": entry.note,
-        "text": partnership_text(entry.type, entry.start, entry.end, entry.end_reason, entry.place),
-    }
+    """Only the line a page shows: a field no page shows (such as the couple's note) would be public without the owner seeing it."""
+    return {"text": partnership_text(entry.type, entry.start, entry.end, entry.end_reason, entry.place)}
 
 
 def _event_origin(tree: Tree, source: dict) -> tuple[str | None, list[str]]:
@@ -245,14 +266,17 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
     return payload
 
 
-def _gallery_person(tree: Tree, pid: str, name: str, gallery: dict | None, has_image: bool) -> dict | None:
+def _gallery_person(tree: Tree, pid: str, name: str, gallery: dict | None, has_image: bool, *, shared: dict) -> dict | None:
     """What the browser needs to find this person in the gallery; None when the page must carry no gallery block.
 
     Only people who exist in the original tree and have a name qualify, so a redacted living person never does.
     A name with letters that cannot be folded to ASCII has no derived key (it could match the wrong person); it needs gallery_id.
+    So does a name `shared` with anyone else in the original tree (see `namesakes`): it could find a living namesake's photos.
     """
     original = tree.people.get(pid)
     if gallery is None or original is None or not (original.given or original.surname):
+        return None
+    if not original.gallery_id and pid in shared:
         return None
     key = original.gallery_id or (fold_slug(name) if folds_cleanly(name) else "")
     if not key:
@@ -409,6 +433,7 @@ def build_site(
         written += 1
 
     gallery = gallery_config(tree.site)
+    shared_names = namesakes(tree.people) if gallery else {}
     env = _env()
     env.globals["gallery"] = gallery
     env.globals["noindex"] = noindex_on(tree.site)
@@ -498,7 +523,7 @@ def build_site(
                     if pid in tree.people
                     else []
                 ),
-                gallery_person=_gallery_person(tree, pid, payload["name"], gallery, bool(payload["image"])),
+                gallery_person=_gallery_person(tree, pid, payload["name"], gallery, bool(payload["image"]), shared=shared_names),
                 v=versions, home=home, root="../../"
             ),
         )

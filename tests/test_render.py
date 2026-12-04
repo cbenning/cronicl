@@ -159,12 +159,46 @@ def test_spouse_payload_carries_partnership_text(make_tree):
     )
     spouse = person_payload(tree, "a")["spouses"][0]
     assert spouse["id"] == "b" and "marriage" not in spouse
-    assert spouse["partnerships"] == [
-        {
-            "type": "marriage", "start": "1975", "end": "1990", "end_reason": "divorce", "place": "Surrey, BC",
-            "note": None, "text": "Married 1975 – divorced 1990 (Surrey, BC)",
-        }
-    ]
+    assert spouse["partnerships"] == [{"text": "Married 1975 – divorced 1990 (Surrey, BC)"}]  # only what a page shows
+
+
+def test_a_couple_note_is_published_nowhere(tmp_path, make_tree):
+    from cronicl.core.model import Partnership
+
+    tree = make_tree(
+        [
+            p("a", "Al", "Roe", birth=Event(date="1900"), death=Event(date="1970"),
+              partnerships=[Partnership("b", type="marriage", start="1925", note="Qqcouplenote")]),
+            p("b", "Bea", "Roe", birth=Event(date="1902"), death=Event(date="1980")),
+            p("c", "Cy", "Roe", birth=Event(date="1930"), death=Event(date="1990"), parents=["a", "b"]),
+        ]
+    )
+    tree.site = {}
+    build_site(tree, tmp_path, today=TODAY)
+    found = read_all(tmp_path)
+    assert "Married 1925" in found["p/a/index.html"].decode("utf-8")
+    for rel, data in found.items():
+        assert b"Qqcouplenote" not in data, rel
+
+
+def test_bio_images_load_only_from_media(tmp_path, make_tree):
+    body = (
+        "![Qqtracker](https://evil.example/pixel.gif) ![Qqproto](//evil.example/x.png) ![Qqdata](data:image/png;base64,AA==)\n\n"
+        "![Qqup](../secret.jpg) ![Qqescape](media/../../etc/passwd.jpg) ![Qqabs](/media/a.jpg)\n\n"
+        "![Ada at ten](media/ada.jpg) [a link stays](https://example.org/)"
+    )
+    tree = make_tree([p("a", "Ada", "Roe", birth=Event(date="1900"), death=Event(date="1970"), body=body)])
+    tree.site = {}
+    build_site(tree, tmp_path, today=TODAY)
+    for rel in ("p/a/index.html", "data/people/a.json"):
+        text = (tmp_path / rel).read_text(encoding="utf-8")
+        assert "evil.example" not in text and "data:image" not in text and "secret.jpg" not in text, rel
+        assert "passwd" not in text and "/media/a.jpg" not in text, rel
+        for alt in ("Qqtracker", "Qqproto", "Qqdata", "Qqup", "Qqescape", "Qqabs"):
+            assert alt in text, (rel, alt)  # an image that may not load is shown as its alt text
+    html = json.loads((tmp_path / "data/people/a.json").read_text(encoding="utf-8"))["bodyHtml"]
+    assert html.count("<img") == 1 and '<img src="media/ada.jpg" alt="Ada at ten"' in html
+    assert '<a href="https://example.org/">a link stays</a>' in html
 
 
 def test_partnership_text_wording():
@@ -721,3 +755,19 @@ def test_settings_in_odd_shapes_never_raise(tmp_path, make_tree):
     assert "Family Tree" in page and "['x']" not in page and "{'a': 1}" not in page
     tree.site = {"place_groups": "Ontario"}
     build_site(tree, tmp_path / "c", today=TODAY)
+
+
+def test_a_name_shared_with_another_person_finds_no_photos_without_refs_gallery(tmp_path, make_tree):
+    people = [
+        p("smith-john", "John", "Smith", birth=Event(date="1900"), death=Event(date="1970")),
+        p("smith-john-2", "John", "Smith", birth=Event(date="2000"), parents=["smith-john"]),  # living: redacted
+        p("muller-zoe", "Zoë", "Müller", birth=Event(date="1900"), death=Event(date="1970")),
+        p("muller-zoe-2", "Zoe", "Muller", birth=Event(date="1901"), death=Event(date="1971"), gallery_id="zoe-muller-2"),
+        p("roe-ann", "Ann", "Roe", birth=Event(date="1900"), death=Event(date="1970")),
+    ]
+    tree = _gallery_site(make_tree, people, privacy={"living": "placeholder", "id_salt": "s"})
+    build_site(tree, tmp_path, today=TODAY)
+    assert 'id="gallery"' not in _page(tmp_path, "smith-john")  # the living namesake's photos could show here
+    assert 'id="gallery"' not in _page(tmp_path, "muller-zoe")  # names that fold alike count as the same
+    assert 'data-gallery-key="zoe-muller-2"' in _page(tmp_path, "muller-zoe-2")  # an explicit id still works
+    assert 'data-gallery-key="ann-roe"' in _page(tmp_path, "roe-ann")

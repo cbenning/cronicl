@@ -252,9 +252,7 @@ def test_ended_partnership_is_flagged_on_the_union(make_tree):
     )
     unions = {u["id"]: u for u in compute_layout(tree)["unions"]}
     assert unions["a+b"]["ended"] is True
-    assert unions["a+b"]["partnerships"] == [
-        {"type": "marriage", "start": "1955", "end": "1971", "end_reason": "divorce"}
-    ]
+    assert "partnerships" not in unions["a+b"]  # no viewer reads them, so their details (and notes) are not published
     assert "ended" not in unions["c+d"] and "partnerships" not in unions["c+d"]
 
 
