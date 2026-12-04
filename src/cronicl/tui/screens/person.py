@@ -10,7 +10,7 @@ from textual.widgets.option_list import Option
 
 from ...core.catalog import FIELDS
 from ..session import Unreadable
-from ...core.recordedit import EditRefused, add_couple_event, add_couple_record, couple_key, list_add, record_data, remove, set_value
+from ...core.recordedit import EditRefused, add_couple_event, add_couple_record, couple_key, list_add, record_data, record_text, remove, set_value
 from ..recordview import Row, build
 from ..widgets import fit, room
 from .editors import ChoiceEditor, PeoplePicker, TextEditor, ancestors, catalog_key, descendants, editor_for
@@ -472,21 +472,28 @@ class PersonScreen(Screen):
 
     def action_raw(self) -> None:
         kind, partner, key, source = self._record_context()
+        try:
+            record_text(self.app.session.staged[source], key)
+        except EditRefused:
+            self.app.notify(f"There is no “{key}” record yet; add an event to the couple first", severity="warning")
+            return
         self.app.push_screen(RawScreen(self.app.session, key, source))
 
     # ---- relationships -----------------------------------------------------------------------------------------------
     def _own_source(self) -> str:
         return self.family.tree.people[self.pid].source
 
-    def _open_nested(self, pid: str) -> None:
+    def _open_nested(self, pid: str | None) -> None:
+        if pid is None:  # staging the new person was refused; the app has said why
+            return
         self.app.push_screen(PersonScreen(pid, nested=True))
 
     def _new_parent(self, then) -> None:
         """Create a person with no parents, call `then(new id)` to link them, and open them nested."""
 
         def made(pid: str) -> None:
-            then(pid)
-            self._open_nested(pid)
+            if then(pid) is not False:  # False: linking was refused, so the new person stays unlinked and closed
+                self._open_nested(pid)
 
         self.app.create_person(self._own_source(), None, made)
 

@@ -255,6 +255,8 @@ class PeoplePicker(_Base):
         if self.on_pick is None or pid == self.NEW:
             self.dismiss(pid)
             return
+        if pid in self.exclude:  # a second Enter queued before the list refilled
+            return
         done = self.on_pick(pid)
         if done is None:
             return
@@ -268,9 +270,9 @@ class PeoplePicker(_Base):
         added.display = True
         query = self.query_one("#people-query", Input)
         if query.value:
-            query.value = ""  # typing a name then Enter picks them; the next Enter must not land on "New person…"
-        else:
-            self._fill("")
+            with query.prevent(Input.Changed):
+                query.value = ""  # typing a name then Enter picks them; the next Enter must not land on "New person…"
+        self._fill("")  # now, not when a queued Changed arrives: a queued Enter must see the picked person gone
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._pick()
