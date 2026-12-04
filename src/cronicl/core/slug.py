@@ -37,7 +37,7 @@ def person_slug(given: str | None, surname: str | None) -> str:
 
 
 def is_valid_id(value: str | None) -> bool:
-    return bool(value) and len(value) <= MAX_ID_LEN and bool(_VALID_ID.match(value))
+    return bool(value) and len(value) <= MAX_ID_LEN and bool(_VALID_ID.fullmatch(value))  # `$` alone would let a trailing newline through
 
 
 def unique_id(base: str, taken: set[str]) -> str:

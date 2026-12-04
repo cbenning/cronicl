@@ -629,7 +629,10 @@ def list_replace(text: str, path: tuple, index: int, item) -> str:
         raise EditRefused("there is no such list item")
     node = trail[-1][1]
     start = node.start_mark.index
-    end = node.end_mark.index if node.flow_style else start + len(body[start:_node_line_end(body, node)].rstrip("\r\n"))
+    if isinstance(node, yaml.ScalarNode):
+        start, end = _scalar_span(body, node)
+    else:
+        end = node.end_mark.index if node.flow_style else start + len(body[start:_node_line_end(body, node)].rstrip("\r\n"))
     new = body[:start] + _inline(item) + body[end:]
     if _line_len(new, start) > LONG + 20:
         data = record_data(text, path[0])
