@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Fix: `build --out` could delete the data folder when the data lived in a folder named like one the build
+  generates (`data/`, `tree/`, `people/` ...) directly inside the output folder. It now refuses such an output
+  folder. It also refuses to clear `data/`, `tree/` and the like from an output folder that a cronicl build did not
+  write; a build marks its own output with a `.cronicl-build` file. (#23)
+- Fix: `init` no longer overwrites an existing `family.yml`, `family/` folder or `family.schema.json`, for example
+  one written by `import-gedcom` before `init`. (#24)
+
 ## 1.4.1
 
 - Fix: in the terminal app, a person with children by more than one partner, or with some children recorded without

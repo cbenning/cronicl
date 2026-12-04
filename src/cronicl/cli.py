@@ -23,7 +23,7 @@ from .core.show import describe
 from .core.living import is_living
 from .site.settings import privacy_settings
 from .core.relations import build_relations
-from .site.render import build_site, dumps
+from .site.render import OutputRefused, build_site, clears, dumps
 from .core.schema import FAMILY_SCHEMA
 from .core.search import search_people
 from .core.store import load_tree
@@ -103,8 +103,11 @@ def cmd_init(args) -> int:
         (root / folder).mkdir(parents=True, exist_ok=True)
         (root / folder / ".gitkeep").touch()
     site.write_text(SITE_YML.format(salt=secrets.token_hex(8)), encoding="utf-8")
-    (root / "family.yml").write_text(FAMILY_YML, encoding="utf-8")
-    (root / "family.schema.json").write_text(dumps(FAMILY_SCHEMA), encoding="utf-8")
+    # never replace a family that is already there (for example one written by import-gedcom before init)
+    if not (root / "family.yml").exists() and not (root / "family").exists():
+        (root / "family.yml").write_text(FAMILY_YML, encoding="utf-8")
+    if not (root / "family.schema.json").exists():
+        (root / "family.schema.json").write_text(dumps(FAMILY_SCHEMA), encoding="utf-8")
     gitignore = root / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("out/\n", encoding="utf-8")
@@ -172,6 +175,9 @@ def cmd_build(args) -> int:
         if (out / folder).resolve() == data or out.resolve() == data or data in out.resolve().parents:
             print(f"error: --out {out} would overwrite the data folder {root / folder}; choose another folder", file=sys.stderr)
             return 2
+    if clears(out, root):
+        print(f"error: --out {out} would delete the data folder {root}; choose another folder", file=sys.stderr)
+        return 2
     summary = build_site(tree, out, today=today, media_dir=root / "media")
     for note in summary.notes:
         print(f"WARNING {note}")
@@ -507,7 +513,7 @@ def main(argv: list[str] | None = None) -> int:
     args.dir = getattr(args, "dir", None) or os.environ.get("CRONICL_DIR") or "."
     try:
         return args.func(args)
-    except (GedcomError, ImportRefused, LayoutError, EditError, InplaceError) as exc:
+    except (GedcomError, ImportRefused, LayoutError, EditError, InplaceError, OutputRefused) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

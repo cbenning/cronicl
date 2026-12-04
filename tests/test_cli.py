@@ -340,3 +340,62 @@ def test_a_command_never_opens_the_tui_even_on_a_terminal(tmp_path, monkeypatch,
     monkeypatch.setattr("cronicl.tui.run", lambda folder: pytest.fail("the TUI must not open"))
     assert main(["init", "--dir", str(tmp_path)]) == 0
     assert main(["check", "--dir", str(tmp_path)]) in (0, 1)
+
+
+def test_build_refuses_an_out_folder_that_would_delete_the_data(tmp_path, write_family):
+    # A build clears data/, tree/, people/ and the like inside --out; the data folder must never be one of them.
+    for name in ("data", "tree", "people", "p"):
+        root = tmp_path / name / name
+        write_family(root, "a:\n  name: {given: A}\n")
+        assert main(["build", "--dir", str(root), "--out", str(tmp_path / name)]) == 2
+        assert (root / "family.yml").exists() and (root / "site.yml").exists()
+
+
+def test_build_refuses_to_clear_folders_it_did_not_write(tmp_path, write_family, capsys):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "hugo"
+    (out / "data").mkdir(parents=True)
+    (out / "data" / "menu.toml").write_text("x", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 2
+    assert (out / "data" / "menu.toml").exists()
+    assert "data" in capsys.readouterr().err
+
+
+def test_build_keeps_unrelated_files_and_rebuilds_its_own_output(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "site"
+    out.mkdir()
+    (out / "CNAME").write_text("family.example.org\n", encoding="utf-8")
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0  # its own output may be cleared
+    assert (out / "CNAME").read_text(encoding="utf-8") == "family.example.org\n"
+    assert (out / "index.html").exists()
+
+
+def test_build_still_clears_output_written_before_the_marker_existed(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+    (out / ".cronicl-build").unlink()  # an output folder from an older version has no marker
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+
+
+def test_init_never_overwrites_an_existing_family(tmp_path):
+    (tmp_path / "family.yml").write_text("a:\n  name: {given: A}\n", encoding="utf-8")
+    (tmp_path / "family.schema.json").write_text("{}", encoding="utf-8")
+    assert main(["init", "--dir", str(tmp_path)]) == 0
+    assert (tmp_path / "family.yml").read_text(encoding="utf-8") == "a:\n  name: {given: A}\n"
+    assert (tmp_path / "family.schema.json").read_text(encoding="utf-8") == "{}"
+    assert (tmp_path / "site.yml").is_file()
+
+
+def test_init_does_not_add_family_yml_next_to_a_family_folder(tmp_path):
+    (tmp_path / "family").mkdir()
+    (tmp_path / "family" / "a.yml").write_text("a:\n  name: {given: A}\n", encoding="utf-8")
+    assert main(["init", "--dir", str(tmp_path)]) == 0
+    assert not (tmp_path / "family.yml").exists()
+    assert main(["check", "--dir", str(tmp_path)]) == 0

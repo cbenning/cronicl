@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from dataclasses import dataclass, field
 from datetime import date
@@ -273,6 +274,28 @@ def _write(path: Path, text: str) -> None:
 _GENERATED_DIRS = ("data", "p", "focus", "people", "places", "relate", "media", "tree", "timeline", "sources", "map")
 _GENERATED_FILES = ("index.html", "tree.html", "layout.json", "index.json", "timeline.json", "viewer.js", "style.css", "site.js", "kin.js", "kin.json", "gallery.js", "map.js", "map.json")
 
+# A build leaves this file in its output folder, so the next build knows the folders it clears are its own.
+BUILD_MARKER = ".cronicl-build"
+
+
+class OutputRefused(Exception):
+    """The output folder holds files a build would delete but did not write."""
+
+
+def clears(out_dir: Path, path: Path) -> bool:
+    """Whether building into out_dir would delete path (or something that contains it)."""
+    path = Path(path).resolve()
+    for name in _GENERATED_DIRS:
+        target = (Path(out_dir) / name).resolve()
+        if path == target or target in path.parents:
+            return True
+    return any(path == (Path(out_dir) / name).resolve() for name in _GENERATED_FILES)
+
+
+def _own_output(out_dir: Path) -> bool:
+    # Output from before the marker existed is recognised by two files only a cronicl build writes.
+    return (out_dir / BUILD_MARKER).is_file() or all((out_dir / name).is_file() for name in ("viewer.js", "layout.json"))
+
 
 NOINDEX_MARK = "# written by cronicl (noindex: true)"
 NOINDEX_FILES = {
@@ -302,7 +325,17 @@ def _write_noindex_files(out_dir: Path, on: bool) -> list[str]:
 
 
 def _clear_generated(out_dir: Path) -> None:
-    """Remove what a previous build wrote, so a person who became private cannot linger in the output."""
+    """Remove what a previous build wrote, so a person who became private cannot linger in the output.
+
+    Refuses when the folder holds any of those names but was not written by a build: they belong to someone else.
+    """
+    if not _own_output(out_dir):
+        foreign = [name for name in _GENERATED_DIRS + _GENERATED_FILES if os.path.lexists(out_dir / name)]
+        if foreign:
+            raise OutputRefused(
+                f"{out_dir} already holds {', '.join(foreign)}, which a build would replace but did not write; "
+                "choose an empty or new output folder"
+            )
     for name in _GENERATED_DIRS:
         shutil.rmtree(out_dir / name, ignore_errors=True)
     for name in _GENERATED_FILES:
@@ -511,4 +544,5 @@ def build_site(
             shutil.copyfile(source, target)
             written += 1
     notes = _write_noindex_files(out_dir, noindex_on(tree.site))
+    (out_dir / BUILD_MARKER).write_text("written by cronicl build; the next build may replace what it wrote here\n", encoding="utf-8")
     return BuildSummary(people=len(payloads), files=written, notes=notes)
