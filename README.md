@@ -484,7 +484,8 @@ you edit it; do not use it to publish. Before publishing, set `privacy.living` t
 
 Every page uses relative addresses, so the site works at the root of a domain or in a subfolder
 (`example.com/family/`). Each build clears only the files it generates, so `rsync --delete` of the output
-folder is safe. A build reads only the data folder, not its git history, so a shallow clone works.
+folder is safe. A build leaves a `.cronicl-build` file in the output folder; without it, a build refuses to replace
+folders such as `data/` or `tree/` that it finds there, and it never builds into a folder that would delete the data. A build reads only the data folder, not its git history, so a shallow clone works.
 
 ### GitHub Pages
 
