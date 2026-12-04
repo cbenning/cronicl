@@ -89,6 +89,8 @@ edit by hand, and the TUI changes only the lines it has to.
 - **Delete** a line with `d`. Ctrl+E edits the person's whole record as YAML.
 - **Fix warnings**: `F2` (or `w` on a person) lists everything `cronicl check` reports; Enter jumps to the line, `f`
   proposes the fix. A `death: no` is never turned into a death without asking: the default answer is "they are alive".
+  A death date written the GEDCOM way (`12 MAR 1950`) can be rewritten in cronicl form. No fix removes a death's
+  place, note or cite without naming them, and a misspelt key is not renamed onto a key the record already has.
 - **Nothing is written until you confirm.** Leaving a person, quitting, or applying a fix shows a diff of exactly
   which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file changed on
   disk while the TUI was open, nothing is written. Comments, blank lines and the order of your records stay as they
@@ -395,7 +397,7 @@ Warnings, and the rest:
 | `W-FLOW-COMMA` | an empty key inside `{...}`: probably an unquoted comma (`place: London, England`) |
 | `W-BLANK` | a known key with no value |
 | `W-DUPLICATE-KEY` | the same key twice in one block; the later value wins |
-| `W-DATE-UNPARSED`, `W-DATE-SPAN`, `W-END-BEFORE-START` | a date that is not one of the forms above; a span where one date is meant; an end before its start |
+| `W-DATE-UNPARSED`, `W-DATE-SPAN`, `W-END-BEFORE-START` | a date that is not one of the forms above; a span where one date is meant; an end before its start, including a divorce or other ending dated before every marriage or other beginning of the couple |
 | `W-BAD-SEX` | `sex` is not `male`, `female`, `unknown` or `other` |
 | `W-LIVING-FALSE` | `living:` is not `true`; it is ignored (dates decide), so say `death: unknown` for someone who has died |
 | `W-EVENT-IS-FIELD`, `W-EVENT-ONCE`, `W-EVENT-PLACEMENT` | a birth or death in `events` (use the field); two burials or cremations; a marriage or divorce in a person's events (put it in the couple's record) |

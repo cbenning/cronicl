@@ -207,6 +207,50 @@ def test_separation_then_divorce_is_one_ended_partnership_with_no_conflict_warni
     assert "W-PARTNERSHIP-CONFLICT" not in codes(check_tree(tree, issues))
 
 
+def test_separation_then_divorce_close_the_marriage_even_after_an_open_engagement(tmp_path, write_family):
+    couple = _couples(
+        tmp_path,
+        write_family,
+        "    - {type: engagement, date: 1949}\n    - {type: marriage, date: 1950}\n"
+        "    - {type: separation, date: 1960}\n    - {type: divorce, date: 1965}\n",
+    )
+    assert [(p.type, p.start, p.end, p.end_reason) for p in couple.partnerships] == [
+        ("engagement", "1949", None, None),
+        ("marriage", "1950", "1965", "divorce"),
+    ]
+
+
+def test_a_divorce_after_a_new_beginning_ends_the_new_partnership(tmp_path, write_family):
+    couple = _couples(
+        tmp_path,
+        write_family,
+        "    - {type: marriage, date: 1950}\n    - {type: separation, date: 1960}\n"
+        "    - {type: marriage, date: 1970}\n    - {type: divorce, date: 1980}\n",
+    )
+    assert [(p.start, p.end, p.end_reason) for p in couple.partnerships] == [("1950", "1960", "separation"), ("1970", "1980", "divorce")]
+
+
+def test_an_ending_dated_before_every_beginning_is_reported(tmp_path, write_family):
+    write_family(tmp_path, "a:\n  name: {given: A}\nb:\n  name: {given: B}\na + b:\n  events:\n    - {type: marriage, date: 1950}\n    - {type: divorce, date: 1905}\n")
+    tree, issues = load_tree(tmp_path)
+    found = [(i.code, i.line) for i in check_tree(tree, issues)]
+    assert found == [("W-END-BEFORE-START", 8)]
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        "    - {type: marriage, date: 1950}\n    - {type: divorce, date: 1960}\n    - {type: marriage, date: 1970}\n",
+        "    - {type: divorce, date: 1940}\n    - {type: marriage}\n",  # an undated beginning cannot be compared
+        "    - {type: marriage, date: 1950-06}\n    - {type: divorce, date: 1950}\n",
+    ],
+)
+def test_an_ending_after_some_beginning_is_not_reported(tmp_path, write_family, events):
+    write_family(tmp_path, f"a:\n  name: {{given: A}}\nb:\n  name: {{given: B}}\na + b:\n  events:\n{events}")
+    tree, issues = load_tree(tmp_path)
+    assert "W-END-BEFORE-START" not in codes(check_tree(tree, issues))
+
+
 def _edit(tmp_path, text, fn, pid="smith"):
     from cronicl.core import inplace
 

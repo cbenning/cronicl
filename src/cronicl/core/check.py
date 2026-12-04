@@ -211,7 +211,7 @@ def check_tree(tree: Tree, load_issues: list[Issue] | None = None) -> list[Issue
         for pid in sorted(cycle_members):
             issues.append(Issue("E-CYCLE", f"{pid}: person is their own ancestor", tree.people[pid].location, tree.people[pid].line))
         if not cycle_members:
-            conflict = generation_conflict(tree)
+            conflict = generation_conflict(tree, relations)
             if conflict:
                 issues.append(Issue("E-GENERATION-CONFLICT", conflict))
 

@@ -123,3 +123,45 @@ def test_renaming_a_typo_to_death_asks_and_the_default_leaves_the_person_alone()
 def test_other_typo_renames_still_have_a_single_fix():
     _, options = options_for("a:\n  name: {given: A}\n  birht: 1900\n", "W-UNKNOWN-KEY")
     assert len(options) == 1
+
+
+# ---- fixes never lose data (#34)
+@pytest.mark.parametrize("typo, target", [("birht", "birth"), ("deth", "death")])
+def test_no_rename_onto_a_key_that_already_exists(typo, target):
+    text = f"a:\n  name: {{given: A}}\n  {target}: 1900\n  {typo}: 1901\n"
+    _, options = options_for(text, "W-UNKNOWN-KEY")
+    assert options == []
+
+
+def test_a_rename_inside_a_nested_mapping_also_checks_the_target():
+    text = "a:\n  name: {given: A}\n  birth:\n    place: Here\n    plac: There\n"
+    _, options = options_for(text, "W-UNKNOWN-KEY")
+    assert options == []
+
+
+def test_the_alive_fix_for_an_unparsed_death_says_what_else_it_removes():
+    text = "a:\n  name: {given: A}\n  birth: 1990\n  death:\n    date: 'no'\n    place: Leeds\n    note: see letter\n"
+    _, options = options_for(text, "W-DATE-UNPARSED")
+    alive = options[0]
+    assert alive.default and "place" in alive.label and "note" in alive.label
+    died = [o for o in options if "unknown" in o.label][0]
+    kept = died.files["family.yml"]
+    assert "place: Leeds" in kept and "note: see letter" in kept and "date: 'unknown'" in kept
+
+
+def test_an_unparsed_death_date_that_reads_as_gedcom_can_be_converted():
+    text = "a:\n  name: {given: A}\n  birth: 1890\n  death:\n    date: 12 MAR 1950\n    place: Leeds\n    cite: [s1]\n"
+    _, options = options_for(text, "W-DATE-UNPARSED")
+    assert options[0].default and not any(o.default for o in options[1:])
+    convert = [o for o in options if "1950-03-12" in o.label]
+    assert len(convert) == 1
+    new = convert[0].files["family.yml"]
+    assert "date: 1950-03-12" in new and "place: Leeds" in new and "cite: [s1]" in new
+    assert not [i for i in check_texts(SITE, convert[0].files) if i.code == "W-DATE-UNPARSED"]
+
+
+def test_a_scalar_unparsed_death_that_reads_as_gedcom_can_be_converted():
+    text = "a:\n  name: {given: A}\n  birth: 1890\n  death: 'mar 1950'\n"
+    _, options = options_for(text, "W-DATE-UNPARSED")
+    [convert] = [o for o in options if "1950-03" in o.label]
+    assert convert.files["family.yml"].endswith("  death: 1950-03\n")
