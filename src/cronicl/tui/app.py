@@ -80,7 +80,11 @@ class CroniclApp(App):
         if len(files) > 1:
             self.push_screen(ChoiceEditor("Which file?", [(name, "") for name in files], files[0]), self._new_person_in)
         else:
-            self._new_person_in(files[0] if files else "family.yml")
+            self._new_person_in(files[0] if files else self._first_file())
+
+    def _first_file(self) -> str:
+        """Where the first person goes when there is no family file yet."""
+        return "family/people.yml" if (Path(self.data_dir) / "family").is_dir() else "family.yml"
 
     def _new_person_in(self, source: str | None) -> None:
         if not source:
@@ -109,7 +113,7 @@ class CroniclApp(App):
         if parents:
             data["parents"] = list(parents)
         try:
-            self.session.stage(source, add_person_record(self.session.staged[source], spec["id"], data))
+            self.session.stage(source, add_person_record(self.session.staged.get(source, ""), spec["id"], data))
         except (EditRefused, Unreadable) as exc:
             self.notify(str(exc), severity="error")
             return None

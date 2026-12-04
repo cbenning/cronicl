@@ -9,6 +9,7 @@ from textual.widgets import Footer, Label, OptionList
 from textual.widgets.option_list import Option
 
 from ...core.fixes import fix_options
+from ..session import Unreadable
 from ..widgets import fit, room
 from .editors import ChoiceEditor
 
@@ -115,8 +116,13 @@ class WarningsScreen(Screen):
     def _apply(self, option) -> None:
         session = self.app.session
         snapshot = session.snapshot()
-        for name, text in option.files.items():
-            session.stage(name, text)
+        try:
+            for name, text in option.files.items():
+                session.stage(name, text)
+        except Unreadable as exc:
+            session.restore(snapshot)
+            self.app.notify(str(exc), severity="error")
+            return
 
         def reviewed(result: str) -> None:
             if result == "back":
