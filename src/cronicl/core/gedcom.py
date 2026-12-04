@@ -32,15 +32,34 @@ _LINE = re.compile(r"^\s*(\d+)\s+(?:(@[^@\s]+@)\s+)?(\S+)(?:\s(.*))?$")
 _CHAR = re.compile(r"^\s*1\s+CHAR\s+(\S+)", re.M | re.I)
 
 
+def _utf16_without_bom(data: bytes) -> str | None:
+    """`utf-16-le` or `utf-16-be` when the file starts with ASCII text written as UTF-16 but no BOM (every other byte
+    is NUL), else None."""
+    head = data[:32]
+    if len(head) < 4:
+        return None
+    even, odd = head[0::2], head[1::2]
+    if not any(odd) and all(even):
+        return "utf-16-le"
+    if not any(even) and all(odd):
+        return "utf-16-be"
+    return None
+
+
 def decode_gedcom(data: bytes) -> str:
-    if data.startswith(codecs.BOM_UTF8):
-        return data[len(codecs.BOM_UTF8):].decode("utf-8", errors="strict")
-    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return data.decode("utf-16")
-    head = data[:4096].decode("ascii", errors="ignore")
-    match = _CHAR.search(head)
-    charset = match.group(1).upper() if match else "UTF-8"
+    charset = "UTF-8"
     try:
+        if data.startswith(codecs.BOM_UTF8):
+            return data[len(codecs.BOM_UTF8):].decode("utf-8", errors="strict")
+        if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            charset = "UTF-16"
+            return data.decode("utf-16")
+        if _utf16_without_bom(data):
+            charset = "UTF-16"
+            return data.decode(_utf16_without_bom(data))
+        head = data[:4096].decode("ascii", errors="ignore")
+        match = _CHAR.search(head)
+        charset = match.group(1).upper() if match else "UTF-8"
         if charset in ("UTF-8", "UTF8"):
             return data.decode("utf-8")
         if charset in ("ASCII", "ANSI", "WINDOWS-1252", "CP1252", "IBM WINDOWS", "IBM-WINDOWS"):
@@ -54,7 +73,7 @@ def decode_gedcom(data: bytes) -> str:
         if charset in ("MACINTOSH", "MACROMAN", "MAC-ROMAN"):
             return data.decode("mac_roman")
     except UnicodeDecodeError as exc:
-        raise GedcomError(f"file is not valid {charset}: {exc}") from exc
+        raise GedcomError(f"file is not valid {charset}: {exc.reason} at byte {exc.start}") from exc
     if charset == "ANSEL":
         raise GedcomError("ANSEL encoding is not supported; re-export the file as UTF-8")
     raise GedcomError(f"unsupported character set {charset!r}")
@@ -64,11 +83,12 @@ def parse_nodes(text: str) -> tuple[list[Node], list[Issue]]:
     roots: list[Node] = []
     issues: list[Issue] = []
     stack: list[Node] = []
+    joined: dict[int, tuple[Node, list[str]]] = {}  # CONT / CONC pieces by node, joined once at the end (+= is quadratic)
     for number, raw in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"), start=1):
         if not raw.strip():
             continue
         match = _LINE.match(raw)
-        if not match:
+        if not match or len(match.group(1)) > 4:  # GEDCOM levels go to 99; a longer number is not a level
             issues.append(Issue("W-GEDCOM-LINE", f"line {number}: cannot parse {raw[:40]!r}"))
             continue
         level = int(match.group(1))
@@ -86,24 +106,24 @@ def parse_nodes(text: str) -> tuple[list[Node], list[Issue]]:
         if level != parent.level + 1:
             issues.append(Issue("W-GEDCOM-LEVEL", f"line {number}: level jumps from {parent.level} to {level}"))
         upper = tag.upper()
-        if upper == "CONT":
-            parent.value += "\n" + value
-            continue
-        if upper == "CONC":
-            parent.value += value
+        if upper in ("CONT", "CONC"):
+            pieces = joined.setdefault(id(parent), (parent, [parent.value]))[1]
+            pieces.append("\n" + value if upper == "CONT" else value)
             continue
         node = Node(level, upper, value, xref)
         parent.children.append(node)
         stack.append(node)
 
-    def unescape(node: Node) -> None:  # GEDCOM writes a literal @ as @@; only after CONT / CONC lines are joined
+    for node, pieces in joined.values():
+        node.value = "".join(pieces)
+    # GEDCOM writes a literal @ as @@; read it only after CONT / CONC lines are joined. A loop, not recursion, so
+    # thousands of nested levels cannot exhaust the stack.
+    pending = list(roots)
+    while pending:
+        node = pending.pop()
         node.pointer = _is_pointer(node.value.strip())  # before unescaping, so `@@home@@` stays text
         node.value = node.value.replace("@@", "@")
-        for child in node.children:
-            unescape(child)
-
-    for root in roots:
-        unescape(root)
+        pending.extend(node.children)
     return roots, issues
 
 
@@ -125,15 +145,18 @@ class ImportRefused(Exception):
 
 
 def _node_lines(node: Node) -> list[str]:
-    head = str(node.level)
-    if node.xref:
-        head += f" {node.xref}"
-    head += f" {node.tag}"
-    parts = node.value.split("\n") if node.value else [""]
-    lines = [head + (f" {parts[0]}" if parts[0] else "")]
-    lines += [f"{node.level + 1} CONT {part}" for part in parts[1:]]
-    for child in node.children:
-        lines += _node_lines(child)
+    lines: list[str] = []
+    pending = [node]
+    while pending:  # depth first, in written order; a loop so deep nesting cannot exhaust the stack
+        current = pending.pop()
+        head = str(current.level)
+        if current.xref:
+            head += f" {current.xref}"
+        head += f" {current.tag}"
+        parts = current.value.split("\n") if current.value else [""]
+        lines.append(head + (f" {parts[0]}" if parts[0] else ""))
+        lines += [f"{current.level + 1} CONT {part}" for part in parts[1:]]
+        pending.extend(reversed(current.children))
     return lines
 
 
@@ -300,15 +323,15 @@ def _typed_even(node: Node) -> tuple[str, Node] | None:
     return " ".join(types[0].value.split()), types[0]
 
 
-def _map_typed(node: Node, extra: list[Node], mapper):
-    """Run `mapper` on a node; for an EVEN, without its TYPE line, and a block of leftovers it sets aside gets the TYPE
-    back first, so the set-aside lines still say what kind of event they belonged to."""
+def _map_typed(node: Node, extra: list[Node], mapper, *args):
+    """`mapper(node, *args)` (`_event` or `_end_date`, which set leftovers aside in `extra`); for an EVEN, without its
+    TYPE line, and a block of leftovers it sets aside gets the TYPE back, so it still says what kind of event it was."""
     typed = _typed_even(node)
     if typed is None:
-        return mapper(node)
+        return mapper(node, *args)
     type_node = typed[1]
     before = len(extra)
-    result = mapper(Node(node.level, node.tag, node.value, node.xref, [c for c in node.children if c is not type_node]))
+    result = mapper(Node(node.level, node.tag, node.value, node.xref, [c for c in node.children if c is not type_node]), *args)
     if len(extra) > before and extra[-1].tag == "EVEN":
         extra[-1].children.insert(0, type_node)
     return result
@@ -460,7 +483,7 @@ def _person_from(node: Node, issues: list[Issue], sources: Sources | None = None
             death = _event(child, "death", xref, extra, issues, sources)
         elif tag == "EVEN" and _typed_even(child):
             kind = _typed_even(child)[0]
-            happened = _map_typed(child, extra, lambda n: _event(n, kind, xref, extra, issues, sources))
+            happened = _map_typed(child, extra, _event, kind, xref, extra, issues, sources)
             text = child.value.strip()
             life_events.append(
                 LifeEvent(type=kind, date=happened.date, place=happened.place, value=text if text and text.upper() != "Y" else None,
@@ -632,14 +655,13 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
                     extra.append(found)  # repeats, and a second beginning or ending
                 elif tag in _FAM_BEGIN:
                     kind = _FAM_BEGIN[tag]
-                    rel["begin"] = (kind, _map_typed(found, extra, lambda n, kind=kind: _event(n, kind, xref, extra, issues, sources)))
+                    rel["begin"] = (kind, _map_typed(found, extra, _event, kind, xref, extra, issues, sources))
                 elif tag in _FAM_END:
-                    label = _FAM_END[tag] or "end"
-                    rel["end"] = (_FAM_END[tag], _map_typed(found, extra, lambda n, label=label: _end_date(n, label, xref, extra, issues)))
+                    rel["end"] = (_FAM_END[tag], _map_typed(found, extra, _end_date, _FAM_END[tag] or "end", xref, extra, issues))
                 elif "end" in rel and "begin" not in rel:  # ENGA beside a lone ending: that ending is of a marriage
                     extra.append(found)
                 else:
-                    rel["enga"] = _map_typed(found, extra, lambda n: _event(n, "engagement", xref, extra, issues, sources))
+                    rel["enga"] = _map_typed(found, extra, _event, "engagement", xref, extra, issues, sources)
         fam_order.append(xref)
         fam_partners[xref] = partners
         fam_roles[xref] = roles
@@ -726,20 +748,32 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
     return ImportResult(people=people, families=len(fam_nodes), issues=issues, skipped=skipped)
 
 
+def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str | None:
+    """Why writing this import into `data_dir` would be refused, or None when it is safe. The dry run says it too."""
+    data_dir = Path(data_dir)
+    if source.strip() and not result.people:
+        return "the file has no people in it; is it a GEDCOM file?"
+    if not data_dir.is_dir():
+        return f"{data_dir} is not a folder; run `cronicl init` there first"
+    if (data_dir / "family").is_dir():
+        return "this family is split over a family/ folder; import into an empty family.yml instead"
+    existing, load_issues = load_tree(data_dir)
+    if existing.people:
+        return "the family already has people; import into an empty family (re-import is not supported)"
+    broken = next((i for i in load_issues if i.code == "E-BAD-FAMILY"), None)
+    if broken is not None:  # an unreadable family.yml reads as empty; appending to it would bury the problem
+        return f"family.yml cannot be read ({broken.message}); fix it or move it away first"
+    return None
+
+
 def write_import_family(result: ImportResult, data_dir: Path, source: bytes, source_name: str) -> dict:
     """Write the imported people and couples as family.yml, keep the source in archive/, set leftovers aside."""
     from . import emit
-    from .family import has_family
 
     data_dir = Path(data_dir)
-    if (data_dir / "family").is_dir():
-        raise ImportRefused("this family is split over a family/ folder; import into an empty family.yml instead")
-    existing, load_issues = load_tree(data_dir)
-    if existing.people:
-        raise ImportRefused("the family already has people; import into an empty family (re-import is not supported)")
-    broken = next((i for i in load_issues if i.code == "E-BAD-FAMILY"), None)
-    if broken is not None:  # an unreadable family.yml reads as empty; appending to it would bury the problem
-        raise ImportRefused(f"family.yml cannot be read ({broken.message}); fix it or move it away first")
+    refusal = import_refusal(result, data_dir, source)
+    if refusal:
+        raise ImportRefused(refusal)
     specs = []
     couples: dict[tuple[str, str], list] = {}
     for person in result.people:

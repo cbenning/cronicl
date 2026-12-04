@@ -117,7 +117,7 @@ lines and the order of records stay as you left them.
 | `rename OLD NEW [-a]` | Change a person's id everywhere it is used: the record key, `parents` and `adoptive-parents` lists, couple keys and `home` in `site.yml`. |
 | `edit mark-deceased ID... [-a]` | Write `death: unknown` for the named people (no date needed). All ids are validated first. |
 | `edit mark-living ID... [-a]` | Write `living: true` for the named people. |
-| `import-gedcom FILE [-a]` | One-time GEDCOM import into `family.yml`; archives the original file. |
+| `import-gedcom FILE [-a]` | One-time GEDCOM import into `family.yml`; archives the original file. Refuses (exit 2) when `family.yml` already has people or cannot be read, or the file has no people; the preview says so too. |
 | `export-gedcom [--out FILE] [--include-living] [--no-extra] [--ignore-errors]` | Write the family as a GEDCOM 5.5.1 file ([details](#gedcom-export)). Never changes your data; like `build`, it stops (exit 1) if `check` finds errors, unless `--ignore-errors`. |
 | `build [--out OUT] [--ignore-errors]` | Run `check`, then generate the static site (default `OUT` is `<dir>/out`). |
 | `serve [--out OUT] [--port N] [--ignore-errors]` | Build and serve locally. |
