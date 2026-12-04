@@ -55,26 +55,46 @@ def _check_portrait(person: Person, out: list[Issue]) -> None:
 
 
 def _cycle_members(parents: dict[str, list[str]]) -> set[str]:
-    state: dict[str, int] = {}
-    bad: set[str] = set()
+    """Everyone who is their own ancestor: every member of a loop of two or more people (a strongly connected
+    component, found with Tarjan's algorithm), and anyone listed as their own parent. The result does not depend on
+    the order records were read in."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    bad: set[str] = {pid for pid, ups in parents.items() if pid in ups}
     for start in sorted(parents):
-        if state.get(start):
+        if start in index:
             continue
-        state[start] = 1
-        stack = [(start, iter(parents[start]))]
-        while stack:
-            node, children = stack[-1]
-            for nxt in children:
-                seen = state.get(nxt, 0)
-                if seen == 1:
-                    bad.add(nxt)
-                elif seen == 0:
-                    state[nxt] = 1
-                    stack.append((nxt, iter(parents.get(nxt, []))))
+        index[start] = low[start] = len(index)
+        stack.append(start)
+        on_stack.add(start)
+        work = [(start, iter(parents[start]))]
+        while work:
+            node, ups = work[-1]
+            for nxt in ups:
+                if nxt not in index:
+                    index[nxt] = low[nxt] = len(index)
+                    stack.append(nxt)
+                    on_stack.add(nxt)
+                    work.append((nxt, iter(parents.get(nxt, []))))
                     break
+                if nxt in on_stack:
+                    low[node] = min(low[node], index[nxt])
             else:
-                state[node] = 2
-                stack.pop()
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == index[node]:
+                    component = []
+                    while True:
+                        member = stack.pop()
+                        on_stack.discard(member)
+                        component.append(member)
+                        if member == node:
+                            break
+                    if len(component) > 1:
+                        bad.update(component)
     return bad
 
 
@@ -207,7 +227,9 @@ def check_tree(tree: Tree, load_issues: list[Issue] | None = None) -> list[Issue
     _guard("dates", lambda: _date_sanity(tree, relations, issues), issues)
 
     def cycles_step() -> None:
-        cycle_members = _cycle_members(relations.parents)
+        from .relations import all_parents  # every parent link: a loop through a birth line hidden by adoption counts
+
+        cycle_members = _cycle_members({pid: all_parents(relations, pid) for pid in tree.people})
         for pid in sorted(cycle_members):
             issues.append(Issue("E-CYCLE", f"{pid}: person is their own ancestor", tree.people[pid].location, tree.people[pid].line))
         if not cycle_members:
