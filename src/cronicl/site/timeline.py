@@ -213,11 +213,12 @@ def build_timeline(tree: Tree, relations: Relations, living: set[str] | None = N
     rows += sorted(ends, key=lambda x: order(x, ends[x]))
 
     years = [e["year"] for e in events]
+    placed = set(rows)
     return {
         "version": 1,
         "range": {"min": min(years) if years else None, "max": max(years) if years else None},
         "events": events,
         "people": people,
         "rows": rows,
-        "undated": sorted(pid for pid in tree.people if pid not in set(rows)),
+        "undated": sorted(pid for pid in tree.people if pid not in placed),
     }

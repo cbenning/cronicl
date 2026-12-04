@@ -73,8 +73,9 @@ def group_places(places: list[dict], aliases: dict | None = None) -> list[dict]:
         else:
             other.append(entry)
     ordered = sorted(groups.values(), key=lambda g: (slugify(g["name"]), g["name"].casefold()))
+    position = {id(entry): n for n, entry in enumerate(places)}
     for group in ordered:  # keep the places in the order they were given (alphabetical)
-        group["places"].sort(key=lambda e: places.index(e))
+        group["places"].sort(key=lambda e: position[id(e)])
     taken = {"other"}
     out: list[dict] = []
     for group in ordered:

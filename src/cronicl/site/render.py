@@ -48,6 +48,11 @@ def dumps(obj) -> str:
     return json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
 
 
+def dumps_compact(obj) -> str:
+    """JSON without indentation, for the per-person focus layouts: there is one per person, and only the viewer reads them."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
+
+
 def _env() -> jinja2.Environment:
     return jinja2.Environment(
         loader=jinja2.FileSystemLoader(str(_PACKAGE / "templates")),
@@ -483,7 +488,7 @@ def build_site(
         focused = compute_layout(focus_tree(visible, relations, pid))
         focused["focus"] = pid
         focused["hidden"] = hidden_counts(relations, focus_people(visible, relations, pid))
-        put(f"focus/{pid}.json", dumps(focused))
+        put(f"focus/{pid}.json", dumps_compact(focused))
     for pid, payload in payloads.items():
         put(f"data/people/{pid}.json", dumps(payload))
         outline = descendant_outline(visible, relations, pid)
