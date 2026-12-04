@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cronicl"
-version = "1.4.1"
+dynamic = ["version"]
 description = "Your family tree as plain text you own: edit it in a friendly terminal app, check it for mistakes, trade GEDCOM, and publish it as a website"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -44,6 +44,9 @@ Changelog = "https://github.com/cbenning/cronicl/blob/main/CHANGELOG.md"
 
 [project.scripts]
 cronicl = "cronicl.cli:main"
+
+[tool.hatch.version]
+path = "src/cronicl/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cronicl"]
