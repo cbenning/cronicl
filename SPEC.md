@@ -255,7 +255,7 @@ married to a woman and later to her daughter, can conflict too).
 | `E-DUPLICATE-ID` | error | the same person, or the same couple in either order, twice (also across split files); which one is kept is in section 3 |
 | `E-COUPLE-SELF` | error | a couple key names one person twice |
 | `E-DANGLING-REF` | error | a parent, or either half of a couple key, is not a person in the family |
-| `E-CYCLE` | error | a person is their own ancestor |
+| `E-CYCLE` | error | a person is their own ancestor, through any mix of birth and adoptive parents; reported once for every person in the loop (a person listed as their own parent is a loop of one) |
 | `W-UNKNOWN-KEY` | warning | a key nothing reads, at any level; a suggestion is given when it looks like a misspelling (`birht` for `birth`) |
 | `W-FLOW-COMMA` | warning | an empty key inside `{...}`: probably an unquoted comma |
 | `W-BLANK` | warning | a known key with no value |

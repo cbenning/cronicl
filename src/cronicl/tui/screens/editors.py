@@ -13,6 +13,8 @@ from textual.widgets.option_list import Option
 
 from ...core.catalog import COUPLE_EVENT_TYPES, EVENT_TYPES, FIELDS, Field
 from ...core.dates import format_date, is_unknown, parse_date, parse_span
+from ...core.relations import ancestors as relations_ancestors
+from ...core.relations import descendants as relations_descendants
 from ...core.search import tokenize
 from ..widgets import dialog_room, fit
 
@@ -72,6 +74,24 @@ class LongTextEditor(_Base):
 
     def action_save(self) -> None:
         self.dismiss(self.query_one("#area", TextArea).text.strip("\n"))
+
+    def action_cancel(self) -> None:
+        confirm_discard(self, self.query_one("#area", TextArea).text != self.value, None)
+
+
+def confirm_discard(screen: ModalScreen, changed: bool, result) -> None:
+    """Close `screen` with `result`, asking first when the text in it was changed."""
+    from .modals import Confirm
+
+    if not changed:
+        screen.dismiss(result)
+        return
+
+    def answered(yes: bool) -> None:
+        if yes:
+            screen.dismiss(result)
+
+    screen.app.push_screen(Confirm("Throw away what you typed?", "Discard"), answered)
 
 
 DATE_EXAMPLES = (
@@ -167,7 +187,11 @@ class ChoiceEditor(_Base):
                 matches += 1
         choices.add_options(rows)
         if rows:
-            choices.highlighted = 1 if (self.free and typed.strip() and matches) else 0
+            # Enter keeps what was typed unless it is exactly one of the options ("Lon" must not become "London, England")
+            exact = None
+            if self.free and typed.strip():
+                exact = next((i for i, v in enumerate(self._values) if i > 0 and v.casefold() == typed.strip().casefold()), None)
+            choices.highlighted = exact or 0
         elif not typed.strip():
             choices.highlighted = None
         if not typed.strip() and self.value in [v for v, _ in self.options]:
@@ -288,30 +312,13 @@ class PeoplePicker(_Base):
 
 
 def descendants(family, pid: str) -> set[str]:
-    """Everyone below `pid` through the children of their couples."""
-    seen: set[str] = set()
-    stack = [pid]
-    relations = family.relations
-    while stack:
-        current = stack.pop()
-        for cid in relations.couples_of.get(current, []):
-            for kid in relations.kids.get(cid, []):
-                if kid not in seen:
-                    seen.add(kid)
-                    stack.append(kid)
-    return seen
+    """Everyone below `pid` through any parent link, birth or adoptive."""
+    return relations_descendants(family.relations, pid)
 
 
 def ancestors(family, pid: str) -> set[str]:
-    """Everyone above `pid` through their parents."""
-    seen: set[str] = set()
-    stack = [pid]
-    while stack:
-        for parent in family.relations.parents.get(stack.pop(), []):
-            if parent not in seen:
-                seen.add(parent)
-                stack.append(parent)
-    return seen
+    """Everyone above `pid` through any parent link, birth or adoptive."""
+    return relations_ancestors(family.relations, pid)
 
 
 def editor_for(app, record_key: str, path: tuple, value: str):

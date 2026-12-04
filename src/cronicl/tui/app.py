@@ -133,6 +133,10 @@ class CroniclApp(App):
 
     async def action_quit(self) -> None:
         """Quit, but go through the diff first when something is staged."""
+        from .screens.diff import DiffScreen
+
+        if isinstance(self.screen, DiffScreen):
+            return  # the diff is already asking what to do with the changes
         if self.session is not None and self.session.changed:
             self.review_changes(lambda result: self.exit() if result != "back" else None)
         else:

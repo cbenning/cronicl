@@ -201,3 +201,130 @@ def test_the_date_editor_shows_the_preferred_formats_with_examples(tmp_path):
     for example in ("1850-03-15", "1850-03", "ABT 1850", "BEF 1920", "AFT 1880", "BET 1880 AND 1890", "FROM 1900 TO 1950", "unknown"):
         assert example in shown, example
     assert placeholder == "1850-03-15"
+
+
+def test_enter_in_a_free_choice_keeps_the_typed_text_when_nothing_matches_exactly(tmp_path):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        await open_ada(pilot, app, "place: London, England")
+        await pilot.press("ctrl+u")
+        await type_text(pilot, "Lon")
+        await pilot.press("enter")
+        await pilot.pause()
+        return staged(app)
+
+    text = drive(tmp_path, script)
+    assert 'birth: {date: 1815-12-10, place: "Lon"}' in text
+
+
+def test_enter_in_a_free_choice_takes_an_exact_match_as_written_in_the_list(tmp_path):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        await open_ada(pilot, app, "place: London, England")
+        await pilot.press("ctrl+u")
+        await type_text(pilot, "seaham, england")
+        await pilot.press("enter")
+        await pilot.pause()
+        return staged(app)
+
+    assert 'place: "Seaham, England"}' in drive(tmp_path, script).split("lovelace-ada:")[1]
+
+
+def test_down_then_enter_in_a_free_choice_takes_the_first_match(tmp_path):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        await open_ada(pilot, app, "place: London, England")
+        await pilot.press("ctrl+u")
+        await type_text(pilot, "seah")
+        await pilot.press("down")
+        await pilot.press("enter")
+        await pilot.pause()
+        return staged(app)
+
+    assert 'place: "Seaham, England"}' in drive(tmp_path, script).split("lovelace-ada:")[1]
+
+
+async def open_bio_and_type(pilot, app):
+    app.open_person("other-person")
+    await pilot.pause()
+    await highlight(pilot, app, "bio:")
+    await pilot.press("enter")
+    await pilot.pause()
+    await pilot.press("end")
+    await type_text(pilot, "!")
+
+
+def test_escape_in_a_long_text_with_changes_asks_and_no_keeps_the_text(tmp_path):
+    folder(tmp_path, family=FAMILY_PLUS)
+
+    async def script(pilot, app):
+        from textual.widgets import TextArea
+
+        await open_bio_and_type(pilot, app)
+        await pilot.press("escape")
+        await pilot.pause()
+        asked = screen_name(app)
+        await pilot.press("n")
+        await pilot.pause()
+        return asked, screen_name(app), app.screen.query_one("#area", TextArea).text
+
+    asked, back, text = drive(tmp_path, script)
+    assert asked == "Confirm" and back == "LongTextEditor" and "One line.!" in text
+
+
+def test_escape_in_a_long_text_with_changes_then_yes_discards(tmp_path):
+    folder(tmp_path, family=FAMILY_PLUS)
+
+    async def script(pilot, app):
+        await open_bio_and_type(pilot, app)
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.press("y")
+        await pilot.pause()
+        return screen_name(app), app.session.changed
+
+    assert drive(tmp_path, script) == ("PersonScreen", False)
+
+
+def test_escape_in_an_unchanged_long_text_closes_without_asking(tmp_path):
+    folder(tmp_path, family=FAMILY_PLUS)
+
+    async def script(pilot, app):
+        app.open_person("other-person")
+        await pilot.pause()
+        await highlight(pilot, app, "bio:")
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        return screen_name(app)
+
+    assert drive(tmp_path, script) == "PersonScreen"
+
+
+def test_escape_in_the_raw_record_with_changes_asks_first(tmp_path):
+    folder(tmp_path, family=FAMILY_PLUS)
+
+    async def script(pilot, app):
+        app.open_person("other-person")
+        await pilot.pause()
+        await pilot.press("ctrl+e")
+        await pilot.pause()
+        await pilot.press("end")
+        await type_text(pilot, "x")
+        await pilot.press("escape")
+        await pilot.pause()
+        asked = screen_name(app)
+        await pilot.press("y")
+        await pilot.pause()
+        after = screen_name(app)
+        await pilot.press("ctrl+e")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        return asked, after, screen_name(app), app.session.changed
+
+    assert drive(tmp_path, script, size=(100, 30)) == ("Confirm", "PersonScreen", "PersonScreen", False)

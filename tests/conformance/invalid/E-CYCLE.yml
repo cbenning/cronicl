@@ -1,4 +1,4 @@
-# expect: E-CYCLE@2
+# expect: E-CYCLE@2, E-CYCLE@5
 a:
   name: {given: A}
   parents: [b]
