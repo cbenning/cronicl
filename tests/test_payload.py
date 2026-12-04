@@ -151,3 +151,24 @@ def test_payload_facts_notes_and_cites(make_tree):
     birth, lived = payload["events"]
     assert (birth["note"], birth["cite"]) == ("At home", ["Parish register"])
     assert (lived["when"], lived["text"], lived["place"], lived["cite"]) == ("May 1960 – 1975", "lived", "Surrey", ["Directory"])
+
+
+def test_undated_facts_show_the_value_the_place_and_the_date_as_written(make_tree):
+    tree = make_tree([{
+        "id": "a", "given": "Ann",
+        "events": [
+            LifeEvent(type="occupation", value="Miller", place="Guelph", date="during the war"),
+            LifeEvent(type="burial", place="Hucknall"),
+        ],
+    }])
+    assert [f["text"] for f in person_payload(tree, "a")["facts"]] == ["Miller, Guelph, during the war", "Hucknall"]
+
+
+def test_children_are_in_birth_order_like_siblings(make_tree):
+    tree = make_tree([
+        {"id": "mum", "given": "Mum"},
+        {"id": "zed", "given": "Zed", "birth": Event(date="1950"), "parents": ["mum"]},
+        {"id": "amy", "given": "Amy", "birth": Event(date="1960"), "parents": ["mum"]},
+        {"id": "bob", "given": "Bob", "parents": ["mum"]},
+    ])
+    assert [c["id"] for c in person_payload(tree, "mum")["children"]] == ["zed", "amy", "bob"]

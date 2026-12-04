@@ -1,4 +1,4 @@
-from cronicl.site.lineage import ancestor_outline, count_people, descendant_outline
+from cronicl.site.lineage import MAX_GENERATIONS, ancestor_outline, count_people, descendant_outline
 from cronicl.core.model import Event
 from cronicl.core.relations import build_relations
 
@@ -44,3 +44,48 @@ def test_lineage_builders_survive_a_cycle(make_tree):
     tree = make_tree([{"id": "x", "given": "X", "parents": ["y"]}, {"id": "y", "given": "Y", "parents": ["x"]}])
     rel = build_relations(tree)
     assert [n["id"] for n in ancestor_outline(tree, rel, "x")] == ["y"] and isinstance(descendant_outline(tree, rel, "x"), list)
+
+
+def ladder(generations):
+    """Two people per generation, both children of the previous two: the worst case of pedigree collapse."""
+    out = [{"id": "a0", "given": "A0"}, {"id": "b0", "given": "B0"}]
+    for g in range(1, generations):
+        parents = [f"a{g - 1}", f"b{g - 1}"]
+        out += [{"id": f"a{g}", "given": f"A{g}", "parents": parents}, {"id": f"b{g}", "given": f"B{g}", "parents": parents}]
+    return out
+
+
+def all_nodes(nodes):
+    for node in nodes:
+        yield node
+        yield from all_nodes(node["children"])
+
+
+def test_descendant_outline_lists_each_person_once_under_pedigree_collapse(make_tree):
+    tree = make_tree(ladder(8))
+    rel = build_relations(tree)
+    outline = descendant_outline(tree, rel, "a0")
+    nodes = list(all_nodes(outline))
+    full = [n["id"] for n in nodes if not n.get("repeat")]
+    assert len(full) == len(set(full)) == 14  # a1..a7 and b1..b7, each expanded once
+    assert count_people(outline) == 14
+    stubs = [n for n in nodes if n.get("repeat")]
+    assert stubs and all(n["children"] == [] and n["note"] == "see above" for n in stubs)
+    assert len(nodes) <= 2 * 14  # each person at most once in full and once per extra parent couple as a stub
+
+
+def test_ancestor_outline_counts_each_ancestor_once(make_tree):
+    tree = make_tree(ladder(8))
+    rel = build_relations(tree)
+    outline = ancestor_outline(tree, rel, "a7")
+    full = [n["id"] for n in all_nodes(outline) if not n.get("repeat")]
+    assert len(full) == len(set(full)) == 14 and count_people(outline) == 14
+
+
+def test_outlines_stop_after_the_generation_cap(make_tree):
+    tree = make_tree(ladder(40))
+    rel = build_relations(tree)
+    down = descendant_outline(tree, rel, "a0")
+    up = ancestor_outline(tree, rel, "a39")
+    assert count_people(down) == count_people(up) == 2 * MAX_GENERATIONS
+    assert count_people(descendant_outline(tree, rel, "a0", generations=3)) == 6

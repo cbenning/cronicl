@@ -43,3 +43,42 @@ def test_site_yml_can_fold_a_region_into_its_country():
     places = [_p("Guelph, Ontario"), _p("Ontario, Canada"), _p("Utrecht, Holland"), _p("Amsterdam, Netherlands")]
     groups = group_places(places, {"ontario": "Canada", "Holland": "Netherlands"})
     assert [(g["name"], len(g["places"])) for g in groups] == [("Canada", 2), ("Netherlands", 2)]
+
+
+def test_place_entries_are_in_date_order_with_unknown_dates_last(make_tree):
+    tree = make_tree([
+        {"id": "a", "birth": Event(date="1990", place="Here")},
+        {"id": "b", "birth": Event(date="~1850", place="Here")},
+        {"id": "c", "birth": Event(place="Here")},
+        {"id": "d", "birth": Event(date="1900-03", place="Here")},
+        {"id": "e", "birth": Event(date="sometime", place="Here")},
+    ])
+    (place,) = place_index(tree, build_relations(tree))
+    assert [e["id"] for e in place["entries"]] == ["b", "d", "a", "c", "e"]
+
+
+def test_facts_name_places_and_inner_spaces_do_not_split_a_place(make_tree):
+    from cronicl.core.model import LifeEvent
+
+    tree = make_tree([
+        {"id": "a", "given": "A", "birth": Event(date="1900", place="Guelph,  Ontario"),
+         "events": [LifeEvent(type="burial", date="1980", place="Guelph, Ontario"),
+                    LifeEvent(type="occupation", value="Miller", place="guelph,ontario")]},
+    ])
+    assert place_index(tree, build_relations(tree)) == [
+        {"place": "Guelph,  Ontario", "slug": "guelph-ontario", "entries": [
+            {"id": "a", "what": "born", "date": "1900"},
+            {"id": "a", "what": "buried", "date": "1980"}]},
+        {"place": "guelph,ontario", "slug": "guelph-ontario-2", "entries": [
+            {"id": "a", "what": "worked as Miller", "date": None}]},
+    ]
+
+
+def test_check_and_build_agree_on_which_places_are_used(make_tree):
+    from cronicl.core.model import LifeEvent
+    from cronicl.site.mapdata import map_issues
+
+    tree = make_tree([{"id": "a", "events": [LifeEvent(type="burial", place="Hucknall,  Notts")]}])
+    site = {"places": {"Hucknall, Notts": ["53", "-1.2"]}}
+    assert [p["place"] for p in place_index(tree, build_relations(tree))] == ["Hucknall,  Notts"]
+    assert map_issues(site, tree.people) == []
