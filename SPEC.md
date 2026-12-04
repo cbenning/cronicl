@@ -182,7 +182,10 @@ The finer points, so that two implementations agree:
 - An event with no date keeps the place where it was written among the others. An undated divorce written before a
   dated marriage therefore reads as "divorced, then married", and the couple has not ended. Put the date in.
 - An engagement and a marriage are two partnerships, not one. A separation followed by a divorce or annulment is one
-  partnership that ended for its final reason.
+  partnership that ended for its final reason, even when an earlier partnership (an engagement) is still open. A
+  beginning event between the two makes the divorce end the new partnership instead.
+- An ending event dated before every beginning event is read as coming first (so the couple has not ended), and a
+  checker reports it as `W-END-BEFORE-START`: it is most likely a mistyped year.
 
 ### 4.6 Events
 
@@ -262,7 +265,7 @@ married to a woman and later to her daughter, can conflict too).
 | `W-DUPLICATE-KEY` | warning | the same key twice in one mapping |
 | `W-DATE-UNPARSED` | warning | a date that is not one of the forms in section 5. A `death` of this kind does not count as a death |
 | `W-DATE-SPAN` | warning | a span on `birth`, `death`, or a `marriage` or `divorce` event |
-| `W-END-BEFORE-START` | warning | an end date before its start, or a `BET` range that runs backwards |
+| `W-END-BEFORE-START` | warning | an end date before its start, a `BET` range that runs backwards, or a couple's ending event dated before every one of its beginning events (all of them dated) |
 | `W-BAD-SEX` | warning | `sex` is not one of the four words (in any case) |
 | `W-LIVING-FALSE` | warning | `living:` is not `true`; it is ignored |
 | `W-EVENT-IS-FIELD` | warning | a `birth` or `death` entry in a person's `events` |

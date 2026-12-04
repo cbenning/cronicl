@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 from .catalog import SEX_WORDS
+from .dates import from_gedcom
 from .issues import Issue
 from .model import Tree
 from .recordedit import EditRefused, paths_at_line, record_data, remove, rename_key, set_value
@@ -70,6 +71,11 @@ def _options(text: str, issue: Issue) -> list[FixOption]:
         path = _pick(text, issue.line, steps=_steps(match.group(1)))
         if not path:
             return []
+        container = record_data(text, path[0])
+        for step in path[1:-1]:
+            container = container[step]
+        if match.group(2) in container:  # renaming would make a duplicate key and lose one of the two values
+            return []
         renamed = rename_key(text, path, match.group(2))
         if match.group(2) == "death":  # renaming to death would mark someone deceased: ask, and the default changes nothing
             return [
@@ -102,15 +108,21 @@ def _options(text: str, issue: Issue) -> list[FixOption]:
         if not path:
             return []
         record = path[0]
-        data = record_data(text, record)
-        if isinstance(data.get("death"), str):  # written fresh, so a quoted 'no' does not leave 'unknown' in quotes
-            died = set_value(remove(text, (record, "death")), (record, "death"), "unknown")
+        death = record_data(text, record).get("death")
+        if isinstance(death, str):  # written fresh, so a quoted 'no' does not leave 'unknown' in quotes
+            bare, where, written = remove(text, (record, "death")), (record, "death"), death
         else:
-            died = set_value(text, (record, "death", "date"), "unknown")
-        return [
-            _one(issue, text, remove(text, (record, "death")), "they are alive: remove the death line", default=True),
-            _one(issue, text, died, "they died, date not known: write unknown"),
+            bare, where, written = text, (record, "death", "date"), (death or {}).get("date")
+        others = [k for k in (death if isinstance(death, dict) else {}) if k != "date"]  # never dropped unannounced
+        alive = f"they are alive: remove the death, with its {', '.join(others)}" if others else "they are alive: remove the death line"
+        options = [
+            _one(issue, text, remove(text, (record, "death")), alive, default=True),
+            _one(issue, text, set_value(bare, where, "unknown"), "they died, date not known: write unknown"),
         ]
+        value, ok = from_gedcom(written) if code == "W-DATE-UNPARSED" and isinstance(written, str) else ("", False)
+        if ok:
+            options.append(_one(issue, text, set_value(bare, where, value), f"the date is {value}: write it that way (they will count as deceased)"))
+        return options
     if code == "W-LIVING-AND-DEATH":
         path = _pick(text, issue.line, last="living", length=2)
         if not path:
