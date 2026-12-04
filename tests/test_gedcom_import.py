@@ -334,3 +334,72 @@ def test_name_parts_and_other_names_are_read():
 def test_doubled_at_signs_in_text_are_one_at_sign():
     person = _import("0 @I1@ INDI\n1 NAME A /B/\n1 NOTE mail me@@example.org\n0 TRLR\n").people[0]
     assert person.body == "mail me@example.org"
+
+
+# Duplicate references, extra partners and unsafe targets (#36) -------------------------------------------------
+
+
+def test_a_second_indi_with_the_same_reference_is_set_aside_with_a_warning():
+    result = from_text(
+        "0 @I1@ INDI\n1 NAME First /X/\n1 FAMC @F1@\n0 @I1@ INDI\n1 NAME Second /X/\n"
+        "0 @I2@ INDI\n1 NAME Dad /X/\n0 @F1@ FAM\n1 HUSB @I2@\n1 CHIL @I1@\n0 TRLR\n"
+    )
+    assert sorted(p.given for p in result.people) == ["Dad", "First"]
+    assert [p.gedcom_id for p in result.people].count("I1") == 1
+    first = by_gedcom_id(result.people)["I1"]
+    assert first.parents == [by_gedcom_id(result.people)["I2"].id]
+    assert [i.code for i in result.issues].count("W-GEDCOM-DUPLICATE-XREF") == 1
+    assert result.skipped.get("INDI") == 1
+
+
+def test_a_second_fam_with_the_same_reference_is_set_aside_with_a_warning():
+    result = from_text(
+        "0 @I1@ INDI\n1 NAME A /X/\n0 @I2@ INDI\n1 NAME B /Y/\n0 @I3@ INDI\n1 NAME C /Z/\n"
+        "0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n1 MARR\n2 DATE 1950\n"
+        "0 @F1@ FAM\n1 HUSB @I3@\n1 WIFE @I2@\n1 MARR\n2 DATE 1960\n0 TRLR\n"
+    )
+    marriages = [(p.gedcom_id, q.with_id, q.start) for p in result.people for q in p.partnerships]
+    assert marriages == [("I1", "y-b", "1950")]
+    assert "W-GEDCOM-DUPLICATE-XREF" in [i.code for i in result.issues]
+    assert result.families == 1 and result.skipped.get("FAM") == 1
+
+
+def test_only_the_first_husb_and_wife_are_the_couple_and_the_rest_are_set_aside():
+    result = from_text(
+        "0 @I1@ INDI\n1 NAME A /X/\n0 @I2@ INDI\n1 NAME B /Y/\n0 @I3@ INDI\n1 NAME C /Z/\n0 @I4@ INDI\n1 NAME K /X/\n"
+        "0 @F1@ FAM\n1 HUSB @I1@\n1 HUSB @I3@\n1 WIFE @I2@\n1 MARR\n2 DATE 1950\n1 CHIL @I4@\n0 TRLR\n"
+    )
+    people = by_gedcom_id(result.people)
+    assert people["I4"].parents == ["x-a", "y-b"]
+    couples = [(p.id, q.with_id) for p in result.people for q in p.partnerships]
+    assert couples == [("x-a", "y-b")]
+    assert "1 HUSB @I3@" in (people["I1"].gedcom_extra or "")
+    assert "W-GEDCOM-EXTRA-PARTNER" in [i.code for i in result.issues]
+
+
+def test_a_child_listed_in_two_families_without_famc_is_linked_to_the_first():
+    result = from_text(
+        "0 @I1@ INDI\n1 NAME A /X/\n0 @I2@ INDI\n1 NAME B /Y/\n0 @I3@ INDI\n1 NAME K /X/\n"
+        "0 @F1@ FAM\n1 HUSB @I1@\n1 CHIL @I3@\n0 @F2@ FAM\n1 WIFE @I2@\n1 CHIL @I3@\n0 TRLR\n"
+    )
+    assert by_gedcom_id(result.people)["I3"].parents == ["x-a"]
+    conflicts = [i for i in result.issues if i.code == "W-CHIL-CONFLICT"]
+    assert len(conflicts) == 1 and "F2" in conflicts[0].message and "F1" in conflicts[0].message
+
+
+def test_write_import_refuses_a_family_file_that_does_not_parse(tmp_path, sample_ged):
+    result, data = load_result(sample_ged)
+    broken = "smith-bob:\n  name: {given: Bob\n"
+    (tmp_path / "family.yml").write_text(broken, encoding="utf-8")
+    with pytest.raises(ImportRefused, match="family.yml"):
+        write_import_family(result, tmp_path, data, "sample.ged")
+    assert (tmp_path / "family.yml").read_text(encoding="utf-8") == broken
+
+
+def test_a_stale_set_aside_file_is_removed_by_an_import_with_nothing_set_aside(tmp_path):
+    (tmp_path / "archive").mkdir()
+    stale = tmp_path / "archive" / "gedcom-extra.yml"
+    stale.write_text("b-a: |\n  1 _OLD x\n", encoding="utf-8")
+    text = "0 HEAD\n0 @I1@ INDI\n1 NAME A /B/\n0 TRLR\n"
+    write_import_family(from_text(text), tmp_path, text.encode(), "x.ged")
+    assert not stale.exists()

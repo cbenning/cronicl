@@ -456,10 +456,17 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
     skipped: dict[str, int] = {}
     indi_nodes: list[Node] = []
     fam_nodes: list[Node] = []
+    seen: set[tuple[str, str]] = set()
     for node in nodes:
-        if node.tag == "INDI" and node.xref:
+        if node.tag in ("INDI", "FAM") and node.xref and (node.tag, node.xref) in seen:
+            # A second record with the same reference would overwrite the first and take over its links: keep the first.
+            issues.append(Issue("W-GEDCOM-DUPLICATE-XREF", f"{node.xref.strip('@')}: a second {node.tag} record with this reference; kept the first, skipped this one"))
+            skipped[node.tag] = skipped.get(node.tag, 0) + 1
+        elif node.tag == "INDI" and node.xref:
+            seen.add((node.tag, node.xref))
             indi_nodes.append(node)
         elif node.tag == "FAM" and node.xref:
+            seen.add((node.tag, node.xref))
             fam_nodes.append(node)
         elif node.tag == "SOUR" and node.xref:
             continue  # counted below, once we know which ones a fact used
@@ -506,10 +513,14 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
             tag = child.tag
             if tag in ("HUSB", "WIFE"):
                 target = child.value.strip().strip("@")
-                if target in id_by_xref:
+                if target in id_by_xref and tag in roles:
+                    # a family is one couple: the first HUSB and the first WIFE; another is set aside, never a third parent
+                    issues.append(Issue("W-GEDCOM-EXTRA-PARTNER", f"{xref}: a second {tag} {child.value.strip()!r}; kept {tag} {person_by_id[roles[tag]].gedcom_id}, set this one aside"))
+                    extra.append(child)
+                elif target in id_by_xref:
                     if id_by_xref[target] not in partners:
                         partners.append(id_by_xref[target])
-                        roles.setdefault(tag, id_by_xref[target])
+                        roles[tag] = id_by_xref[target]
                 else:
                     issues.append(Issue("W-DANGLING-PARTNER", f"{xref}: {tag} {child.value!r} is not a known person"))
                     extra.append(child)
@@ -579,6 +590,7 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
                 Issue("W-PEDI-UNMAPPED", f"{person.gedcom_id}: FAMC {famc} is a foster or sealing link, not a birth or adoptive one; not linked, kept in gedcom-extra")
             )
 
+    linked_by_chil: dict[str, str] = {}  # child -> the family whose CHIL line set their parents
     for xref in fam_order:
         partners = fam_partners[xref]
         for child_xref in fam_children[xref]:
@@ -586,8 +598,14 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
             if child is None:
                 continue
             every = child_links[child_xref].every
-            if not every:
+            if not every and child_xref in linked_by_chil:
                 if partners:
+                    issues.append(
+                        Issue("W-CHIL-CONFLICT", f"{child_xref}: CHIL of {xref} too, without a FAMC; kept the first family, {linked_by_chil[child_xref]}")
+                    )
+            elif not every:
+                if partners:
+                    linked_by_chil[child_xref] = xref
                     child.parents = list(partners)
                     issues.append(
                         Issue(
@@ -636,9 +654,12 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
     data_dir = Path(data_dir)
     if (data_dir / "family").is_dir():
         raise ImportRefused("this family is split over a family/ folder; import into an empty family.yml instead")
-    existing, _ = load_tree(data_dir)
+    existing, load_issues = load_tree(data_dir)
     if existing.people:
         raise ImportRefused("the family already has people; import into an empty family (re-import is not supported)")
+    broken = next((i for i in load_issues if i.code == "E-BAD-FAMILY"), None)
+    if broken is not None:  # an unreadable family.yml reads as empty; appending to it would bury the problem
+        raise ImportRefused(f"family.yml cannot be read ({broken.message}); fix it or move it away first")
     specs = []
     couples: dict[tuple[str, str], list] = {}
     for person in result.people:
@@ -661,6 +682,8 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
             lines += emit._bio(text, indent="", key=pid)
         (data_dir / "archive").mkdir(parents=True, exist_ok=True)
         (data_dir / "archive" / "gedcom-extra.yml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    elif (data_dir / "archive" / "gedcom-extra.yml").exists():
+        (data_dir / "archive" / "gedcom-extra.yml").unlink()  # left by an earlier import: export would graft it onto these people
     digest = hashlib.sha256(source).hexdigest()[:8]
     archive = data_dir / "archive" / f"{Path(source_name).stem}-{digest}.ged"
     archive.parent.mkdir(parents=True, exist_ok=True)
