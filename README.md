@@ -171,8 +171,8 @@ The viewer has two modes on the tree page, **Everyone** and **This person's line
 
 - **Tree:** every person on a pan-and-zoom canvas (only what is on screen is drawn). Long names wrap onto two
   lines; siblings and half-siblings always share a row.
-- **Reading the tree:** at rest every connector and box outline is one quiet, light colour, and hovering a
-  person only accents that one box. Selecting a person shades their own line by generation: oldest ancestors
+- **Reading the tree:** at rest every connector is one quiet, light colour, box outlines are a plain grey that
+  still stands out from the box, and hovering a person only accents that one box. Selecting a person shades their own line by generation: oldest ancestors
   deep red, the selected generation violet, the youngest descendants green, with partners dashed and everyone
   off the line faded. Each side of the ramp is stretched over its own depth, and hovering a node says how many
   generations it is above or below. A **Family** toggle in the legend (remembered in the browser) switches to
@@ -185,7 +185,8 @@ The viewer has two modes on the tree page, **Everyone** and **This person's line
   person's bar runs to today; a bar with no recorded death fades out after eight years rather than guessing an
   end. Partnerships are small marks on both partners' bars. `timeline/#<id>` selects that person, scrolls to
   their row and dims everyone who is not a parent, partner, child or sibling. People with no dated events are
-  listed underneath.
+  listed underneath. The arrow keys move along the timeline and scroll the rows, `+`/`-` zoom, Home and End jump
+  to either end and `0` (or **Fit**) shows every year.
 - **Focused tree:** `tree/#focus/<id>`, or "Their line" in the side panel: that person, everyone above them,
   everyone below them, and the spouses of those people, up to five generations each way and about 150 people
   (a generation that would pass that is left out, and the people at the edge show **+N**). Siblings, aunts and
@@ -212,9 +213,12 @@ The viewer has two modes on the tree page, **Everyone** and **This person's line
   **Home**), the keys `+`, `-` and `0`, the mouse wheel, or a two-finger pinch. Zoomed far out, names give way
   to one label per family ("Smith family · 12"). In a focused tree, a person with relatives that are not drawn
   shows **+N**; double-click a person to focus on them.
+- **Keyboard:** Tab reaches the tree and each person on screen; Enter or Space selects a person, and the arrow keys
+  pan while the tree has focus. In the find box, the arrow keys move through the matches and Enter opens one;
+  matching ignores accents and takes the words in any order, as on the People page.
 
 Clicking a person opens the side panel; close it with **×**, **Esc**, or by clicking empty canvas (this also
-deselects).
+deselects). A person picked with the keyboard moves focus to the panel, and closing it puts focus back.
 
 ## Data layout
 
@@ -744,7 +748,7 @@ map:
   network address and the area they look at, and the page says so. Use a tile provider you are allowed to use:
   OpenStreetMap's own servers have a [usage policy](https://operations.osmfoundation.org/policies/tiles/) that is
   fine for a small family site but not for heavy traffic.
-- Drag to pan; the mouse wheel, `+`/`-` buttons or keys zoom; arrow keys pan; `0` or Fit shows every place. Click a
+- Drag to pan; the mouse wheel, a two-finger pinch, `+`/`-` buttons or keys zoom; arrow keys pan; `0` or Fit shows every place. Click a
   marker (the number is how many entries are there) for the people, linked to their pages. `map/#<place>` opens
   on one place.
 - A place is on the map only if the places page lists it, so people hidden or replaced by privacy redaction never

@@ -66,7 +66,21 @@
     return { center: unproject((a.x + b.x) / 2, (a.y + b.y) / 2, z), z: z };
   }
 
-  var api = { project: project, unproject: unproject, tileUrl: tileUrl, validTemplate: validTemplate, tilesFor: tilesFor,
+  // Wheel and pinch movement arrives in small amounts, but the map zooms in whole levels: gather the movement and
+  // take one level per `unit`. Turning round starts over rather than first paying back what was gathered.
+  function zoomSteps(acc, amount, unit) {
+    if (acc && amount && (acc < 0) !== (amount < 0)) acc = 0;
+    var total = acc + amount, steps = Math.trunc(total / unit) || 0;
+    return { steps: steps, acc: total - steps * unit };
+  }
+
+  // A wheel event as zoom steps: one mouse notch (100px, or 3 lines) is one level, a trackpad needs a longer swipe.
+  function wheelZoom(acc, deltaY, deltaMode) {
+    var px = deltaMode === 1 ? deltaY * 40 : deltaMode === 2 ? deltaY * 800 : deltaY;
+    return zoomSteps(acc, -px, 100);
+  }
+
+  var api = { zoomSteps: zoomSteps, wheelZoom: wheelZoom, project: project, unproject: unproject, tileUrl: tileUrl, validTemplate: validTemplate, tilesFor: tilesFor,
     markerPosition: markerPosition, fit: fit, wrapLon: wrapLon, MIN_Z: MIN_Z, MAX_Z: MAX_Z, TILE: TILE };
 
   function start(doc) {
@@ -154,25 +168,51 @@
       if (root.history && root.history.replaceState) root.history.replaceState(null, '', '#' + marker.slug);
     }
 
-    var drag = null;
+    // Each pointer is tracked on its own: one drags, two pinch, so a second finger never makes the map jump.
+    var pointers = {}, count = 0, pinch = null, wheelAcc = 0, lastWheel = 0;
+    function spread() {
+      var p = [];
+      for (var k in pointers) p.push(pointers[k]);
+      return { dist: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+    }
     view.addEventListener('pointerdown', function (e) {
       if (e.target.closest && e.target.closest('button')) return;
-      drag = { x: e.clientX, y: e.clientY, moved: false }; view.setPointerCapture && view.setPointerCapture(e.pointerId);
+      if ((e.pointerType === 'mouse' && e.button !== 0) || count >= 2 || pointers[e.pointerId]) return;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY }; count++;
+      try { view.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is already gone */ }
       view.classList.add('dragging');
+      if (count === 2) pinch = { dist: spread().dist, acc: 0 };
     });
     view.addEventListener('pointermove', function (e) {
-      if (!drag) return;
-      var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (dx || dy) { drag.moved = true; panBy(dx, dy); drag.x = e.clientX; drag.y = e.clientY; }
+      var p = pointers[e.pointerId];
+      if (!p) return;
+      var dx = e.clientX - p.x, dy = e.clientY - p.y;
+      p.x = e.clientX; p.y = e.clientY;
+      if (count === 2) {
+        var s = spread();
+        if (pinch.dist > 0 && s.dist > 0) {
+          var step = zoomSteps(pinch.acc, Math.log(s.dist / pinch.dist) / Math.LN2, 0.5);
+          pinch.acc = step.acc;
+          if (step.steps) { var r = view.getBoundingClientRect(); zoomAt(step.steps, s.x - r.left, s.y - r.top); }
+        }
+        pinch.dist = s.dist;
+      } else if (dx || dy) panBy(dx, dy);
     });
-    function stop() { drag = null; view.classList.remove('dragging'); }
+    function stop(e) {
+      if (!pointers[e.pointerId]) return;
+      delete pointers[e.pointerId]; count--;
+      pinch = null;
+      if (!count) view.classList.remove('dragging');
+    }
     view.addEventListener('pointerup', stop); view.addEventListener('pointercancel', stop);
-    var lastWheel = 0;
     view.addEventListener('wheel', function (e) {
       e.preventDefault();
-      var now = Date.now(); if (now - lastWheel < 120) return; lastWheel = now;
+      var now = Date.now(); if (now - lastWheel > 400) wheelAcc = 0; lastWheel = now;
+      var step = wheelZoom(wheelAcc, e.deltaY, e.deltaMode);
+      wheelAcc = step.acc;
+      if (!step.steps) return;
       var r = view.getBoundingClientRect();
-      zoomAt(e.deltaY < 0 ? 1 : -1, e.clientX - r.left, e.clientY - r.top);
+      zoomAt(step.steps, e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
     view.addEventListener('keydown', function (e) {
       var k = e.key;
