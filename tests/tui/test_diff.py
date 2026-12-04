@@ -113,3 +113,48 @@ def test_a_write_failure_shows_a_message_and_keeps_the_staged_change(tmp_path, m
 
     name, shown, changed = drive(tmp_path, script)
     assert name == "DiffScreen" and "Could not write" in shown and changed
+
+
+def test_a_write_that_fails_midway_says_what_was_written_and_drops_it_from_the_diff(tmp_path, monkeypatch):
+    import os
+
+    folder(tmp_path, family=None, extra={"family/one.yml": "a: {name: {given: A}}\n", "family/two.yml": "b: {name: {given: B}}\n"})
+    real = os.replace
+    calls = []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) == 2:
+            raise PermissionError("read-only")
+        return real(src, dst)
+
+    async def script(pilot, app):
+        for name, key in (("family/one.yml", "a"), ("family/two.yml", "b")):
+            app.session.stage(name, set_value(app.session.staged[name], (key, "sex"), "male"))
+        monkeypatch.setattr("cronicl.tui.session.os.replace", flaky)
+        app.review_changes(lambda r: None)
+        await pilot.pause()
+        await pilot.press("y")
+        await pilot.pause()
+        return screen_name(app), str(app.screen.query_one("#diff-text").content), str(app.screen.query_one("#diff-message").content)
+
+    name, diff, message = drive(tmp_path, script)
+    assert name == "DiffScreen" and "family/one.yml" not in diff and "family/two.yml" in diff
+    assert "Wrote family/one.yml" in message and "family/two.yml" in message
+
+
+def test_a_reload_failure_after_writing_is_not_called_a_write_failure(tmp_path, monkeypatch):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        stage_change(app)
+        monkeypatch.setattr("cronicl.tui.session.read_disk", lambda *a, **k: (_ for _ in ()).throw(OSError("cannot read")))
+        app.review_changes(lambda r: None)
+        await pilot.pause()
+        await pilot.press("y")
+        await pilot.pause()
+        return str(app.screen.query_one("#diff-message").content), app.session.changed
+
+    message, changed = drive(tmp_path, script)
+    assert "Could not write" not in message and "written" in message.lower() and not changed
+    assert "sex: other" in (tmp_path / "family.yml").read_text(encoding="utf-8")
