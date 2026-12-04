@@ -26,8 +26,8 @@ from .places import group_places, place_index
 from .privacy import is_living, redact
 from ..core.relations import Relations, build_relations
 from .settings import place_groups, privacy_settings, site_text
-from ..core.slug import fold_slug, folds_cleanly, slugify
-from .stats import site_stats
+from ..core.slug import fold_slug, folds_cleanly
+from .stats import site_stats, surname_anchors, surname_key
 from ..core.textvalues import cites_of, parse_bool
 from .mapdata import map_markers, map_settings, place_coords
 from .sources import annotate, source_index
@@ -95,12 +95,14 @@ def _siblings(tree: Tree, rel: Relations, pid: str) -> list[dict]:
                 via = [{"id": x, "name": tree.people[x].display_name} for x in shared]
                 found[other] = {**_ref(tree, other), "type": kind, "via": via}
 
-    def key(ref: dict):
-        person = tree.people[ref["id"]]
-        year = date_year(person.birth.date) if person.birth else None
-        return (year is None, year or 0, ref["name"].lower(), ref["id"])
+    return sorted(found.values(), key=lambda ref: _birth_order(tree, ref))
 
-    return sorted(found.values(), key=key)
+
+def _birth_order(tree: Tree, ref: dict):
+    """Sort key for siblings and children: birth year (unknown last), then name."""
+    person = tree.people[ref["id"]]
+    year = date_year(person.birth.date) if person.birth else None
+    return (year is None, year or 0, ref["name"].lower(), ref["id"])
 
 
 _TYPE_WORD = {
@@ -192,7 +194,7 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
         children += [
             {**_ref(tree, c), **({"note": "adopted"} if rel.adoptive_parents.get(c) else {})} for c in rel.kids.get(cid, [])
         ]
-    children.sort(key=lambda r: (r["name"].lower(), r["id"]))
+    children.sort(key=lambda r: _birth_order(tree, r))
     birth_date = person.birth.date if person.birth else None
     death_date = person.death.date if person.death else None
     born = parse_date(birth_date)
@@ -216,7 +218,7 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
     facts = [
         {
             "label": fact_label(entry.type),
-            "text": entry.value or entry.place or entry.date or entry.start or "",
+            "text": ", ".join(part for part in (entry.value, entry.place, entry.date or entry.start) if part),
             "note": entry.note,
             "cite": list(entry.cite),
         }
@@ -364,19 +366,21 @@ def _home_context(visible: Tree, site: dict, payloads: dict, timeline: dict, rel
 
 
 def _people_groups(visible: Tree, index: list[dict]) -> list[dict]:
-    """People grouped by surname (case and accents folded), groups in folded order, nameless people last."""
-    by_slug: dict[str, dict] = {}
+    """People grouped by surname (case and, where they fold cleanly, accents folded), groups in folded order, nameless
+    people last. Each group's anchor is unique, also for names that have no ASCII slug."""
+    anchors = surname_anchors(visible)
+    by_key: dict[str | None, dict] = {}
     for entry in index:  # `index` is sorted by name then id
         surname = (visible.people[entry["id"]].surname or "").strip()
-        slug = slugify(surname) or "none"
-        group = by_slug.setdefault(slug, {"slug": slug, "heading": surname or "No surname recorded", "people": []})
+        key = surname_key(surname) if surname else None
+        slug = anchors[key] if key is not None else "none"
+        group = by_key.setdefault(key, {"slug": slug, "heading": surname or "No surname recorded", "people": []})
         group["people"].append(entry)
-    for group in by_slug.values():
-        if group["slug"] != "none":
+    for key, group in by_key.items():
+        if key is not None:
             first = min(group["people"], key=lambda e: e["id"])
             group["heading"] = (visible.people[first["id"]].surname or "").strip()
-    ordered = sorted(by_slug.values(), key=lambda g: (g["slug"] == "none", g["slug"]))
-    return ordered
+    return [by_key[key] for key in sorted(by_key, key=lambda k: (k is None, k or ""))]
 
 
 def build_site(

@@ -1,32 +1,60 @@
 from __future__ import annotations
 
+from ..core.dates import parse_date
 from ..core.model import Tree
 from ..core.relations import Relations
 from ..core.slug import slugify, unique_id
+from .facts import fact_text
 
 
-def place_index(tree: Tree, relations: Relations) -> list[dict]:
-    """Every place named in the tree and what happened there: born, died, married or partnered.
+def norm_place(text) -> str:
+    """The key a place is looked up by: case-folded, whitespace collapsed."""
+    return " ".join(str(text).split()).casefold()
 
-    Places that differ only by case or surrounding space are one place; the spelling shown is the one on the lowest
-    person id. Nothing is inferred: a place appears only where a file names it.
+
+def place_records(tree: Tree, relations: Relations) -> list[tuple[str, str, str, str | None]]:
+    """(spelling, person id, what, date) for every place a record names: births, deaths, facts and partnerships.
+
+    This is the one definition of a "used" place, shared by the places page, the map and `check`.
     """
-    records: list[tuple[str, str, str, str | None, str]] = []  # (key, spelling, person id, what, date)
+    records: list[tuple[str, str, str, str | None]] = []
     for pid in sorted(tree.people):
         person = tree.people[pid]
         for what, event in (("born", person.birth), ("died", person.death)):
             if event and event.place and event.place.strip():
-                records.append((event.place.strip().casefold(), event.place.strip(), pid, what, event.date))
+                records.append((event.place.strip(), pid, what, event.date))
+        for entry in person.events:
+            if entry.place and entry.place.strip():
+                records.append((entry.place.strip(), pid, fact_text(entry.type, entry.value), entry.date or entry.start))
     for cid in sorted(relations.couples):
         couple = relations.couples[cid]
         for entry in couple.partnerships:
             if entry.place and entry.place.strip():
                 what = "married" if entry.type == "marriage" else "partnered"
                 for pid in couple.partners:
-                    records.append((entry.place.strip().casefold(), entry.place.strip(), pid, what, entry.start))
+                    records.append((entry.place.strip(), pid, what, entry.start))
+    return records
+
+
+def used_places(tree: Tree, relations: Relations) -> set[str]:
+    """The `norm_place` key of every place a record names."""
+    return {norm_place(spelling) for spelling, *_ in place_records(tree, relations)}
+
+
+def _date_key(text: str | None) -> tuple:
+    parsed = parse_date(text)
+    return (1, 0, 0, 0) if parsed is None else (0, parsed.year, parsed.month or 0, parsed.day or 0)
+
+
+def place_index(tree: Tree, relations: Relations) -> list[dict]:
+    """Every place named in the tree and what happened there: born, died, married, partnered, or a fact ("buried").
+
+    Places that differ only by case or spacing are one place; the spelling shown is the one on the lowest person id.
+    Entries are in date order, undated ones last. Nothing is inferred: a place appears only where a file names it.
+    """
     groups: dict[str, dict] = {}
-    for key, spelling, pid, what, when in records:
-        group = groups.setdefault(key, {"spelling": (pid, spelling), "entries": []})
+    for spelling, pid, what, when in place_records(tree, relations):
+        group = groups.setdefault(norm_place(spelling), {"spelling": (pid, spelling), "entries": []})
         group["spelling"] = min(group["spelling"], (pid, spelling))
         group["entries"].append({"id": pid, "what": what, "date": when})
     ordered = sorted(groups.items(), key=lambda item: (slugify(item[1]["spelling"][1]), item[0]))
@@ -36,7 +64,7 @@ def place_index(tree: Tree, relations: Relations) -> list[dict]:
         place = group["spelling"][1]
         slug = unique_id(slugify(place) or "place", taken)
         taken.add(slug)
-        entries = sorted(group["entries"], key=lambda e: (e["date"] or "9999", e["id"], e["what"]))
+        entries = sorted(group["entries"], key=lambda e: (_date_key(e["date"]), e["id"], e["what"]))
         out.append({"place": place, "slug": slug, "entries": entries})
     return out
 

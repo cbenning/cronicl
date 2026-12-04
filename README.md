@@ -142,8 +142,8 @@ read-only utilities. There is deliberately no bulk form.
   worked out in the browser from `kin.json`; pages without JavaScript simply omit the line.
 - `sources/index.html` lists every source cited and who cites it (see [Citations](#citations)); it and its top-bar link exist only when something is cited.
 - `map/index.html` is the [map](#map), present only when you configure one.
-- `places/index.html` lists every place named in the files and who was born, died or married there, grouped by
-  the last part of the name ("Hamburg, Germany" is under Germany). Nothing is guessed: a region such as
+- `places/index.html` lists every place named in the files and what happened there (born, died, married, or a
+  fact such as "buried"), oldest first with undated entries last, grouped by the last part of the name ("Hamburg, Germany" is under Germany). Nothing is guessed: a region such as
   "Ontario" is its own group unless `site.yml` folds it in (`place_groups: {Ontario: Canada, Holland: Netherlands}`,
   matched ignoring case). A name with no comma that is not a group's own name goes under "Other places".
 - `tree/` is the family tree and `timeline/` is the timeline: two pages of one viewer, described next. Every
@@ -475,7 +475,7 @@ privacy:
   cutoff_years: 100
 ```
 
-`edit_url` must be an `https://` address containing `{id}`, `{line}` or both (`{file}` is the file holding the person's record, such as `family.yml`, and `{line}` its first line); `contact` must be `mailto:`, `http://` or `https://`.
+`edit_url` must be an `https://` address containing `{id}`, `{line}` or both (`{file}` is the file holding the person's record, such as `family.yml`, URL-encoded with its slashes kept, and `{line}` its first line); `contact` must be `mailto:`, `http://` or `https://`.
 `check` warns about anything else. People hidden or replaced by privacy redaction get neither link.
 
 ## Deploying

@@ -721,3 +721,20 @@ def test_settings_in_odd_shapes_never_raise(tmp_path, make_tree):
     assert "Family Tree" in page and "['x']" not in page and "{'a': 1}" not in page
     tree.site = {"place_groups": "Ontario"}
     build_site(tree, tmp_path / "c", today=TODAY)
+
+
+def test_surnames_that_do_not_fold_to_ascii_get_their_own_groups(tmp_path, make_tree):
+    tree = make_tree([
+        p("a", "Анна", "Иванова"), p("b", "Борис", "ИВАНОВА"), p("c", "Пётр", "Петров"), p("d", "Ли", "王"),
+        p("e", "Ann", "Müller"), p("f", "Cy", None), p("g", "Gus", "None"),
+    ])
+    tree.site = {}
+    build_site(tree, tmp_path, today=TODAY)
+    page = (tmp_path / "people/index.html").read_text(encoding="utf-8")
+    headings = [line.split("<h2>")[1].split(" <span")[0] for line in page.splitlines() if "<h2>" in line]
+    assert headings == ["Müller", "None", "Иванова", "Петров", "王", "No surname recorded"]
+    anchors = [line.split('id="s-')[1].split('"')[0] for line in page.splitlines() if 'id="s-' in line]
+    assert len(set(anchors)) == len(anchors) == 6 and all(anchors) and anchors[-1] == "none"
+    home = (tmp_path / "index.html").read_text(encoding="utf-8")
+    for anchor in anchors[:-1]:
+        assert f'href="people/index.html#s-{anchor}"' in home  # the home page's surname pills land on the same groups
