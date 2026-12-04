@@ -147,7 +147,7 @@
   }
 
   function buildLightbox(section, shaped, doc) {
-    var photos = shaped.photos, current = 0, startX = null, fellBack = false;
+    var photos = shaped.photos, current = 0, startX = null, fellBack = false, pressedOn = null;
     var dialog = doc.createElement('dialog');
     dialog.setAttribute('class', 'gallery-lightbox');
     dialog.setAttribute('aria-label', 'Photos');
@@ -192,7 +192,13 @@
     close.addEventListener('click', function () { dialog.close(); });
     prev.addEventListener('click', function () { step(-1); });
     next.addEventListener('click', function () { step(1); });
-    dialog.addEventListener('click', function (event) { if (event.target === dialog) dialog.close(); });
+    // Only a press and release on the backdrop closes: a swipe that starts on the photo, or any swipe at all, ends
+    // with a click on the dialog too.
+    dialog.addEventListener('click', function (event) {
+      var fromBackdrop = pressedOn === null || pressedOn === dialog;
+      pressedOn = null;
+      if (event.target === dialog && fromBackdrop) dialog.close();
+    });
     dialog.addEventListener('keydown', function (event) {
       if (event.key === 'ArrowLeft') { event.preventDefault(); step(-1); }
       else if (event.key === 'ArrowRight') { event.preventDefault(); step(1); }
@@ -203,13 +209,16 @@
       fellBack = true;
       img.setAttribute('src', photos[current].thumbSrc);
     });
-    dialog.addEventListener('pointerdown', function (event) { startX = event.clientX; });
+    dialog.addEventListener('pointerdown', function (event) { startX = event.clientX; pressedOn = event.target || null; });
     dialog.addEventListener('pointercancel', function () { startX = null; });
     dialog.addEventListener('pointerup', function (event) {
       if (startX === null) return;
       var dx = event.clientX - startX;
       startX = null;
-      if (Math.abs(dx) >= 40) step(dx < 0 ? 1 : -1);
+      if (Math.abs(dx) >= 40) {
+        pressedOn = 'swipe';
+        step(dx < 0 ? 1 : -1);
+      }
     });
     return box;
   }
@@ -251,6 +260,7 @@
         openLightbox(section, shaped, index, doc, link);
       });
       var img = doc.createElement('img');
+      img.setAttribute('loading', 'lazy');  // before src, or the browser may already have started the load
       img.setAttribute('src', featured && index === 0 ? photo.viewSrc : photo.thumbSrc);
       img.setAttribute('alt', photo.name);
       var fell = false;
@@ -259,7 +269,6 @@
         fell = true;
         img.setAttribute('src', photo.thumbSrc);
       });
-      img.setAttribute('loading', 'lazy');
       link.appendChild(img);
       item.appendChild(link);
       list.appendChild(item);

@@ -104,8 +104,7 @@ async function main() {
   const strokes = await ev(`(() => { const css = (sel, prop) => { const e = document.querySelector(sel); return e ? getComputedStyle(e)[prop] : null; }; return { childW: parseFloat(css('.edge.child', 'strokeWidth')), spouseW: parseFloat(css('.edge.spouse', 'strokeWidth')), edgeFx: css('.edge.child', 'vectorEffect'), nodeFx: css('.node rect', 'vectorEffect'), nodeW: parseFloat(css('.node rect', 'strokeWidth')), dotR: parseFloat((document.querySelector('.union') || {getAttribute: () => '0'}).getAttribute('r')) }; })()`);
   check('edges keep a constant on-screen width at any zoom', strokes.edgeFx === 'non-scaling-stroke' && strokes.nodeFx === 'non-scaling-stroke', JSON.stringify(strokes));
   check('parent-to-child lines are heavier than spouse links and never hairlines', strokes.childW >= 1.25 && strokes.spouseW >= 1 && strokes.childW > strokes.spouseW, JSON.stringify(strokes));
-  const outline = await ev(`(() => { const m = getComputedStyle(document.querySelector('.node rect')).stroke.match(/\\d+/g).map(Number); return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255; })()`);
-  check('box outlines are light and quiet at rest', outline > 0.62 && strokes.nodeW <= 1, outline + ' / ' + strokes.nodeW);
+  check('box outlines are thin at rest', strokes.nodeW <= 1, String(strokes.nodeW));
   check('couple junction dots stay visible when zoomed out', strokes.dotR >= 3, JSON.stringify(strokes));
   const overflow = await ev(`(() => { const bad = []; document.querySelectorAll('.node').forEach((g) => { const r = g.querySelector('rect').getBBox(); g.querySelectorAll('text').forEach((t) => { if (!t.textContent) return; const b = t.getBBox(); if (b.x < r.x + 4 || b.x + b.width > r.x + r.width - 4) bad.push(g.dataset.id + ':' + t.textContent + ':' + Math.round(b.width) + '/' + r.width); }); }); return bad; })()`);
   check('no node text comes within 4px of its box edge', overflow.length === 0, overflow.join('; '));
@@ -219,7 +218,7 @@ async function main() {
   await settle();
   await ev(`(() => { const s = document.getElementById('search'); s.value = 'tom'; s.dispatchEvent(new Event('input')); })()`);
   await settle();
-  await ev(`document.querySelector('#results button').click()`);
+  await ev(`document.querySelector('#results [role="option"]').click()`);
   await settle();
   check('searching for someone outside the focus refocuses', (await ev(`location.hash`)) === '#focus/smith-tom');
   await ev(`document.querySelector('#focus-bar a.back').click()`);
@@ -347,6 +346,7 @@ async function main() {
   check('nodes open at a readable size', openH >= 64 * 0.6, openH);
   await goto('#/tree');
   for (let i = 0; i < 12; i++) await ev(`document.getElementById('tree').dispatchEvent(new WheelEvent('wheel', { deltaY: 600, clientX: 600, clientY: 400, bubbles: true, cancelable: true }))`);
+  await settle(); // the wheel redraws on the next frame
   check('the tree can be zoomed far out', (await ev(`document.querySelector('.node rect').getBoundingClientRect().height`)) < 64 * 0.35);
   await goto('#/tree/smith-bob');
   const selH = await ev(`document.querySelector('.node.selected rect').getBoundingClientRect().height`);
@@ -371,6 +371,7 @@ async function main() {
   // ---- level of detail
   await goto('#/tree');
   for (let i = 0; i < 12; i++) await ev(`document.getElementById('tree').dispatchEvent(new WheelEvent('wheel', { deltaY: 600, clientX: 600, clientY: 400, bubbles: true, cancelable: true }))`);
+  await settle(); // the wheel redraws on the next frame
   check('far out, names give way to family labels', (await ev(`(() => { const t = document.getElementById('tree'); const name = document.querySelector('.node text'); const label = document.querySelector('.group-label.island'); return t.classList.contains('lod-far') && getComputedStyle(name).display === 'none' && !!label && getComputedStyle(label).display !== 'none'; })()`)) === true);
   await click('#tree-controls [data-act="fit"]');
   check('island labels are hidden when names are readable', (await ev(`(() => { const l = document.querySelector('.group-label.island'); return document.getElementById('tree').classList.contains('lod-near') && (!l || getComputedStyle(l).display === 'none'); })()`)) === true);
@@ -382,6 +383,158 @@ async function main() {
   check('the focus node and a selected node share one accent', (await ev(`(() => { const f = getComputedStyle(document.querySelector('.node.focus rect')).stroke; document.querySelector('.node:not(.focus)').dispatchEvent(new MouseEvent('click', { bubbles: true })); return f === getComputedStyle(document.querySelector('.node.selected rect')).stroke; })()`)) === true);
   check('the legend counts generations in words', /generations? (up|down)/.test(await ev(`document.getElementById('legend').textContent`)));
   check('the legend ends sit on one line with space between them', (await ev(`(() => { const s = [...document.querySelectorAll('#legend .legend-ends span')]; const r = s.map((e) => e.getBoundingClientRect()); return s.length > 1 && r.every((b, i) => b.height < 24 && (i === 0 || b.left - r[i - 1].right >= 8)); })()`)) === true);
+
+  // ---- routing, selection and input (#42)
+  const until = async (expr, what) => {
+    for (let i = 0; i < 100; i++) { if (await ev(expr)) return true; await sleep(50); }
+    console.log('      (timed out waiting for ' + what + ')');
+    return false;
+  };
+  const tf = () => ev(`document.querySelector('#tree > g').getAttribute('transform')`);
+  const KEYS = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, '0': 48 };
+  const key = async (k) => {
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code: k, windowsVirtualKeyCode: KEYS[k], nativeVirtualKeyCode: KEYS[k] });
+    if (k === '0') await send('Input.dispatchKeyEvent', { type: 'char', key: k, text: k });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: KEYS[k], nativeVirtualKeyCode: KEYS[k] });
+    await settle();
+  };
+  const zoomOut = async () => {
+    for (let i = 0; i < 12; i++) await ev(`document.getElementById('tree').dispatchEvent(new WheelEvent('wheel', { deltaY: 600, clientX: 600, clientY: 400, bubbles: true, cancelable: true }))`);
+    await settle();
+  };
+  const offCentre = `(() => { const n = document.querySelector('.node.selected rect').getBoundingClientRect(); const t = document.getElementById('tree').getBoundingClientRect(); return Math.abs((n.left + n.width / 2) - (t.left + t.width / 2)); })()`;
+
+  await navigate('about:blank');
+  await navigate(base + '/tree/#%E0%A4%A');
+  check('a broken escape in a tree address still shows the tree', await until(`document.querySelectorAll('.node').length > 5 && !document.querySelector('.error')`, 'the tree'));
+  await navigate('about:blank');
+  await navigate(base + '/timeline/#%');
+  check('a broken escape in a timeline address is reported as naming nobody, not left blank', await until(`/No such person: %/.test(document.getElementById('timeline-head').textContent)`, 'the report'), await ev(`document.getElementById('timeline-head').textContent`));
+  await goto('#/timeline/constructor');
+  check('an id that every object inherits is nobody', /No such person/.test(await ev(`document.getElementById('timeline-head').textContent`)));
+  await goto('#/timeline/smith-bob');
+  await goto('#/timeline');
+  check('leaving a person\'s timeline address closes their panel and clears the row', (await ev(`document.getElementById('panel').hidden && !document.querySelector('.span-row.selected') && !document.querySelector('.span-row.dim')`)) === true);
+
+  await goto('#/tree');
+  await ev(`location.hash = '#focus'`);
+  await settle();
+  check('"#focus" with nobody named is the whole tree', (await ev(`document.getElementById('focus-bar').hidden && document.querySelector('#modes a[aria-current="page"]').dataset.mode === 'all' && document.querySelectorAll('.node').length > 5 && !document.querySelector('.node.focus')`)) === true);
+
+  await goto('#/tree');
+  await zoomOut();
+  await goto('#/tree/smith-john');
+  check('a person selected from far out is centred in the part of the tree the panel leaves', (await ev(offCentre)) < 2, await ev(offCentre));
+
+  await goto('#/tree');
+  await zoomOut();
+  const [jx, jy] = await centre('smith-john');
+  await mouse('mousePressed', jx, jy, { button: 'left', buttons: 1, clickCount: 1 });
+  await mouse('mouseReleased', jx, jy, { button: 'left', clickCount: 1 });
+  check('a click from far out opens the panel at once', (await ev(`!document.getElementById('panel').hidden`)) === true);
+  await sleep(700);
+  await settle();
+  const late = await ev(`(() => { const r = document.querySelector('.node.selected rect'); return r ? r.getBoundingClientRect().height : 0; })()`);
+  check('then, once a double-click can no longer come, it zooms in on the person and centres them', Math.abs(late - 64) < 1 && (await ev(offCentre)) < 2, late + ' / ' + (await ev(offCentre)));
+
+  await goto('#/tree');
+  await zoomOut();
+  const [tx0, ty0] = await centre('smith-tom');
+  for (const n of [1, 2]) {
+    await mouse('mousePressed', tx0, ty0, { button: 'left', buttons: 1, clickCount: n });
+    await mouse('mouseReleased', tx0, ty0, { button: 'left', clickCount: n });
+  }
+  check('double-clicking a person while zoomed out opens their line', await until(`location.hash === '#focus/smith-tom' && document.querySelectorAll('.node.focus').length === 1`, 'the focused tree'), await ev('location.hash'));
+
+  await goto('#/tree');
+  const corner = await ev(`(() => { const r = document.getElementById('tree').getBoundingClientRect(); return [r.left + 8, r.top + 8]; })()`);
+  const rest = await tf();
+  await mouse('mousePressed', corner[0], corner[1], { button: 'right', buttons: 2, clickCount: 1 });
+  await mouse('mouseMoved', corner[0] + 120, corner[1] + 80, { buttons: 2 });
+  await mouse('mouseReleased', corner[0] + 120, corner[1] + 80, { button: 'right', clickCount: 1 });
+  await settle();
+  check('a right-button drag does not pan the tree', (await tf()) === rest, rest + ' -> ' + (await tf()));
+  await mouse('mousePressed', corner[0], corner[1], { button: 'left', buttons: 1, clickCount: 1 });
+  // the button was released outside the window, so the pointerup never came
+  await ev(`window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: ${corner[0] + 150}, clientY: ${corner[1] + 90} }))`);
+  await settle();
+  const afterLost = await tf();
+  await mouse('mouseReleased', corner[0], corner[1], { button: 'left', clickCount: 1 });
+  check('a mouse move with no button held ends a drag whose release was lost', afterLost === rest, rest + ' -> ' + afterLost);
+
+  await goto('#/tree/ellsworth-maude');
+  await until(`!!document.querySelector('#panel .bio a')`, 'the bio');
+  check('links in a bio lead where they do on the person page', /\/p\/smith-bob\/$/.test(await ev(`document.querySelector('#panel .bio a').href`)), await ev(`document.querySelector('#panel .bio a').href`));
+  await click('#panel .close');
+  await settle();
+
+  // ---- keyboard and screen readers (#43)
+  await goto('#/tree');
+  check('the tree is a group of buttons, not one image', (await ev(`(() => { const t = document.getElementById('tree'); const n = [...document.querySelectorAll('.node')]; return t.getAttribute('role') !== 'img' && n.length > 5 && n.every((g) => g.getAttribute('tabindex') === '0' && g.getAttribute('role') === 'button' && /\\S/.test(g.getAttribute('aria-label') || '')); })()`)) === true);
+  await ev(`document.querySelector('.node[data-id="smith-bob"]').focus()`);
+  await key('Enter');
+  await until(`document.querySelector('#panel h2') && document.querySelector('#panel h2').textContent === 'Bob Smith'`, 'the panel');
+  check('Enter on a person opens their panel and moves focus to its heading', (await ev(`!document.getElementById('panel').hidden && document.activeElement === document.querySelector('#panel h2')`)) === true, await ev(`document.activeElement.outerHTML.slice(0, 80)`));
+  await key('Escape');
+  check('Escape closes the panel and puts focus back on the person', (await ev(`document.getElementById('panel').hidden && document.activeElement.getAttribute('data-id') === 'smith-bob'`)) === true, await ev(`document.activeElement.outerHTML.slice(0, 80)`));
+  await ev(`document.querySelector('.node[data-id="smith-john"]').focus()`);
+  await key(' ');
+  check('Space on a person selects them too', (await until(`!!document.querySelector('.node.selected[data-id="smith-john"]')`, 'selection')) === true);
+  await click('#panel .close');
+  await settle();
+  await ev(`document.getElementById('tree').focus()`);
+  const pan0 = await tf();
+  await key('ArrowLeft');
+  const pan1 = await tf();
+  await key('ArrowUp');
+  check('arrow keys pan the tree when it has focus', pan1 !== pan0 && (await tf()) !== pan1, [pan0, pan1].join(' -> '));
+
+  await ev(`(() => { const s = document.getElementById('search'); s.focus(); s.value = 'smith bob'; s.dispatchEvent(new Event('input')); })()`);
+  check('search matches every word, in any order', /Bob Smith/.test(await ev(`document.getElementById('results').textContent`)), await ev(`document.getElementById('results').textContent`));
+  check('search is a combobox over a listbox of options', (await ev(`(() => { const s = document.getElementById('search'); const r = document.getElementById('results'); const o = [...r.children]; return s.getAttribute('role') === 'combobox' && s.getAttribute('aria-expanded') === 'true' && s.getAttribute('aria-controls') === 'results' && r.getAttribute('role') === 'listbox' && o.length >= 1 && o.every((li) => li.getAttribute('role') === 'option' && !!li.id); })()`)) === true);
+  await key('ArrowDown');
+  check('the arrow keys move through the results', (await ev(`(() => { const s = document.getElementById('search'); const first = document.querySelector('#results [role="option"]'); return s.getAttribute('aria-activedescendant') === first.id && first.getAttribute('aria-selected') === 'true' && document.activeElement === s; })()`)) === true);
+  await key('Enter');
+  await until(`document.querySelector('#panel h2') && document.querySelector('#panel h2').textContent === 'Bob Smith'`, 'the panel');
+  check('Enter opens the chosen person and moves focus to the panel heading', (await ev(`location.hash === '#smith-bob' && document.getElementById('results').hidden && document.getElementById('search').getAttribute('aria-expanded') === 'false' && document.activeElement === document.querySelector('#panel h2')`)) === true, await ev(`location.hash + ' ' + document.activeElement.outerHTML.slice(0, 60)`));
+  await key('Escape');
+  check('closing the panel returns focus to the search', (await ev(`document.getElementById('panel').hidden && document.activeElement === document.getElementById('search')`)) === true);
+  await ev(`(() => { const s = document.getElementById('search'); s.value = 'smith'; s.dispatchEvent(new Event('input')); })()`);
+  await goto('#/tree/smith-john');
+  await ev(`document.getElementById('search').focus()`);
+  await key('Escape');
+  check('Escape in the search closes the results and nothing else', (await ev(`document.getElementById('results').hidden && !document.getElementById('panel').hidden`)) === true);
+  await ev(`(() => { const s = document.getElementById('search'); s.value = 'smith'; s.dispatchEvent(new Event('input')); })()`);
+  await ev(`document.getElementById('tree').focus()`);
+  check('leaving the search closes the results', (await ev(`document.getElementById('results').hidden`)) === true);
+  await click('#panel .close');
+  await settle();
+
+  await goto('#/timeline/smith-bob');
+  await click('#tl-zoom-in'); await click('#tl-zoom-in'); await click('#tl-zoom-in');
+  await until(`!!document.querySelector('#panel .pill')`, 'the panel');
+  const t0 = await readout();
+  await ev(`document.querySelector('#panel .pill').focus()`);
+  await key('ArrowLeft');
+  check('arrow keys in the panel are left to the panel', (await readout()) === t0, t0 + ' -> ' + (await readout()));
+  await ev(`document.activeElement.blur()`);
+  await key('ArrowLeft');
+  check('arrow keys with nothing focused still move the timeline', (await readout()) !== t0);
+  check('the Fit button names the key that really fits', /\(0\)/.test(await ev(`document.getElementById('tl-fit').title`)), await ev(`document.getElementById('tl-fit').title`));
+  const zoomedIn = await yearsInView();
+  await key('0');
+  check('the 0 key fits the timeline', (await yearsInView()) > zoomedIn);
+
+  // ---- contrast: box outlines stand out from the box by 3:1 in both themes
+  const outlineContrast = `(() => { const rgb = (css) => { const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillStyle = css; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = (css) => { const m = rgb(css).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; }; const cs = getComputedStyle(document.querySelector('.node:not(.selected):not(.dim) rect')); const a = lum(cs.stroke), b = lum(cs.fill); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); })()`;
+  await goto('#/tree');
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  const lightRatio = await ev(outlineContrast);
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await settle();
+  const darkRatio = await ev(outlineContrast);
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  check('box outlines have 3:1 contrast with the box, light and dark', lightRatio >= 3 && darkRatio >= 3, lightRatio.toFixed(2) + ' / ' + darkRatio.toFixed(2));
 
   check('no script errors', errors.length === 0, errors.join(' | '));
 
@@ -445,7 +598,8 @@ async function main() {
   await navigate(base + '/p/ellsworth-maude/');
   check('the page hero shows the portrait in the avatar box', (await ev(`(() => { const i = document.querySelector('.hero img.avatar'); const b = i && i.getBoundingClientRect(); return !!i && i.naturalWidth > 0 && b.width === 112 && b.height === 112; })()`)) === true);
   await navigate(base + '/tree/#ellsworth-maude');
-  check('the panel and the tree node show the portrait', (await ev(`!!document.querySelector('#panel img.avatar') && !!document.querySelector('.node[data-id="ellsworth-maude"] image') && !document.querySelector('.node[data-id="smith-bob"] image')`)) === true);
+  // the panel's details arrive by fetch after the page has loaded: wait for them rather than for a fixed time
+  check('the panel and the tree node show the portrait', await until(`!!document.querySelector('#panel img.avatar') && !!document.querySelector('.node[data-id="ellsworth-maude"] image') && !document.querySelector('.node[data-id="smith-bob"] image')`, 'the portraits'));
   await ev(`window.__imgs = null; Promise.all([...document.querySelectorAll('#panel img.avatar'), ...document.querySelectorAll('.node image')].map((el) => new Promise((res) => { const i = new Image(); i.onload = () => res(true); i.onerror = () => res(false); i.src = el.href ? el.href.baseVal : el.src; }))).then((r) => { window.__imgs = r; })`);
   await settle();
   check('the portraits in the panel and on the tree load from the tree page', (await ev(`window.__imgs && window.__imgs.length >= 2 && window.__imgs.every(Boolean)`)) === true, await ev(`JSON.stringify(window.__imgs)`));

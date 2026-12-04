@@ -18,8 +18,8 @@
     <a href="#" data-mode="line">This person's line</a>
   </div>
   {% endif %}
-  <input id="search" type="search" placeholder="Find in the {{ page }}" autocomplete="off" aria-label="Find a person in the {{ page }}">
-  <ul id="results" hidden></ul>
+  <input id="search" type="search" placeholder="Find in the {{ page }}" autocomplete="off" aria-label="Find a person in the {{ page }}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="results">
+  <ul id="results" role="listbox" aria-label="Matching people" hidden></ul>
 </div>
 <main>
   <div id="views">
@@ -31,7 +31,7 @@
       <button type="button" data-act="fit" aria-label="Fit the whole tree">Fit</button>
       <button type="button" data-act="home" aria-label="Go to the home person">Home</button>
     </div>
-    <svg id="tree" role="img" aria-label="Family tree"></svg>
+    <svg id="tree" role="group" aria-label="Family tree" tabindex="0"></svg>
     <section id="timeline" hidden>
       <div id="timeline-head"></div>
       <div id="timeline-body">
