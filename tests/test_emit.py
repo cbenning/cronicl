@@ -95,3 +95,24 @@ def test_random_records_round_trip(tmp_path, write_family):
         assert (a.given, a.surname, a.birth.place, a.events[0].value, a.events[0].note, a.extra["x-k"]) == (
             values[0], values[1], values[2], values[3], values[4], values[4]
         ), source
+
+
+UNPRINTABLE = ["A\x85B", "Oâ\x80\x99Brien", "x\x9fy", "end￾", "end￿", "bom﻿mid", "a b", "bell\x07", "esc\x1b[0m"]
+
+
+@pytest.mark.parametrize("text", UNPRINTABLE)
+def test_characters_outside_yamls_printable_set_are_escaped(tmp_path, write_family, text):
+    """NEL, C1 controls and U+FFFE/U+FFFF read as a line break or are refused by YAML, so they must be escaped."""
+    spec = {"name": {"given": text, "also": [text]}, "birth": {"date": "1850", "place": text}, "x": {"x-note": text}, "bio": f"one\n{text}\ntwo"}
+    tree, source = round_trip(tmp_path, write_family, {"a": spec})
+    a = tree.people["a"]
+    assert a.given == text and a.also == [text] and a.birth.place == text and a.extra["x-note"] == text, source
+    assert a.body == f"one\n{text}\ntwo"
+    assert all(emit.needs_escape(c) for c in "\x85\x80\x9f￾￿  ﻿\x00\x1b\x7f")
+    assert not any(emit.needs_escape(c) for c in "a\t\n é日🌳\xa0")
+
+
+def test_a_nel_in_a_bio_cannot_add_a_record(tmp_path, write_family):
+    tree, source = round_trip(tmp_path, write_family, {"a": {"name": {"given": "A"}, "bio": "hello\x85evil-eve:\x85  name: {given: Eve}"}})
+    assert list(tree.people) == ["a"], source
+    assert tree.people["a"].body == "hello\x85evil-eve:\x85  name: {given: Eve}"

@@ -83,3 +83,28 @@ def test_folds_cleanly_is_false_when_a_letter_would_be_dropped():
     assert not folds_cleanly("\u0418\u0432\u0430\u043d Smith")  # Cyrillic
     assert not folds_cleanly("\u738b\u4f1f")
     assert not folds_cleanly("Sigur\u00f0ur")  # eth has no ASCII fold
+
+
+def test_an_id_with_a_trailing_newline_is_not_valid():
+    from cronicl.core.slug import is_valid_id
+
+    assert not is_valid_id("eve\n") and is_valid_id("eve")
+
+
+def test_a_record_key_with_a_trailing_newline_is_not_a_person(tmp_path, write_family):
+    from cronicl.core.store import load_tree
+
+    write_family(tmp_path, '"eve\\n":\n  name: {given: Eve}\nada:\n  name: {given: Ada}\n')
+    tree, _ = load_tree(tmp_path)
+    assert list(tree.people) == ["ada"]
+
+
+def test_dot_files_in_a_family_folder_are_not_read(tmp_path, write_family):
+    from cronicl.core.family import family_files
+    from cronicl.core.store import load_tree
+
+    write_family(tmp_path, "ada:\n  name: {given: Ada}\n", "family/one.yml")
+    (tmp_path / "family" / "._one.yml").write_bytes(b"\x00\x05\x16\x07 resource fork")
+    assert [p.name for p in family_files(tmp_path)] == ["one.yml"]
+    _, issues = load_tree(tmp_path)
+    assert [i for i in issues if i.severity == "error"] == []

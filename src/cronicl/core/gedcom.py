@@ -632,6 +632,8 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
     """Write the imported people and couples as family.yml, keep the source in archive/, set leftovers aside."""
     from . import emit
     from .family import has_family
+    from .recordedit import without_empty_root
+    from .safewrite import write_files
 
     data_dir = Path(data_dir)
     if (data_dir / "family").is_dir():
@@ -652,17 +654,16 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
     couple_specs = [(a, b, {"events": emit.partnership_events(entries)}) for (a, b), entries in couples.items()]
     records = emit.family(specs, couple_specs)
     target = data_dir / "family.yml"
-    previous = target.read_text(encoding="utf-8") if target.exists() else ""
-    target.write_text((previous.rstrip("\n") + "\n\n" if previous.strip() else "") + records, encoding="utf-8")
+    previous = without_empty_root(target.read_text(encoding="utf-8")) if target.exists() else ""
+    writes: dict[Path, str | bytes] = {target: (previous.rstrip("\n") + "\n\n" if previous.strip() else "") + records}
     leftovers = [(person.id, person.gedcom_extra) for person in result.people if person.gedcom_extra]
     if leftovers:
         lines = ["# GEDCOM lines the import could not map, by person. Nothing reads this file."]
         for pid, text in sorted(leftovers):
             lines += emit._bio(text, indent="", key=pid)
-        (data_dir / "archive").mkdir(parents=True, exist_ok=True)
-        (data_dir / "archive" / "gedcom-extra.yml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        writes[data_dir / "archive" / "gedcom-extra.yml"] = "\n".join(lines) + "\n"
     digest = hashlib.sha256(source).hexdigest()[:8]
     archive = data_dir / "archive" / f"{Path(source_name).stem}-{digest}.ged"
-    archive.parent.mkdir(parents=True, exist_ok=True)
-    archive.write_bytes(source)
+    writes[archive] = source
+    write_files(writes)  # all three files or none
     return {"people": len(result.people), "families": result.families, "archive": str(archive)}

@@ -10,8 +10,27 @@ import re
 from .dates import parse_span, plain_form, to_modern  # noqa: F401  (to_modern is re-exported)
 
 _PLAIN_SAFE = re.compile(r"^[^\s\-?:,\[\]{}#&*!|>'\"%@`][^\n]*$")
-_NEEDS_QUOTES = re.compile(r"(: |:$| #|[,\[\]{}]|\t|^\s|\s$|[\x00-\x1f\x7f  ﻿])")
+# What YAML cannot hold as typed: characters outside its printable set (C0 and C1 controls, DEL, U+FFFE, U+FFFF,
+# lone surrogates), the line breaks it reads as a new line even inside quotes (NEL, U+2028, U+2029), and the BOM.
+# Tab and newline are left to each caller, which knows whether they are allowed where it writes.
+_UNPRINTABLE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff\ufeff\ufffe\uffff]")
+_NEEDS_QUOTES = re.compile(r"(: |:$| #|[,\[\]{}]|[\t\n]|^\s|\s$)")
+_NEEDS_QUOTES_BLOCK = re.compile(r"(: |:$| #|[\t\n]|^\s|\s$)")
 _LONG = 100
+
+
+def needs_escape(char: str) -> bool:
+    """True for a character that must be written as an escape (`\\x85`, `\\ufffe`) in a double-quoted scalar.
+
+    These are the characters outside YAML's printable set, the ones YAML reads as a line break (NEL, U+2028, U+2029)
+    and the byte order mark. Tab and newline are not included: where they may stand as typed depends on the caller.
+    """
+    return bool(_UNPRINTABLE.match(char))
+
+
+def has_unprintable(text: str) -> bool:
+    """True when `text` holds a character `needs_escape` is true for: it cannot be written plain or as a block."""
+    return bool(_UNPRINTABLE.search(text))
 
 
 def quote(text: str, *, flow: bool = True) -> str:
@@ -19,7 +38,7 @@ def quote(text: str, *, flow: bool = True) -> str:
     text = str(text).replace("\r\n", "\n").replace("\r", "\n")
     if text == "":
         return '""'
-    needs = bool(_NEEDS_QUOTES.search(text)) if flow else bool(re.search(r"(: |:$| #|\t|^\s|\s$|[\x00-\x1f\x7f  ﻿])", text))
+    needs = bool((_NEEDS_QUOTES if flow else _NEEDS_QUOTES_BLOCK).search(text)) or has_unprintable(text)
     if not needs and re.match(r"^[\-?:]($|\s)", text):
         needs = True
     if not needs and not _PLAIN_SAFE.match(text) and not re.match(r"^-\S", text):
@@ -37,7 +56,7 @@ def quote(text: str, *, flow: bool = True) -> str:
             out.append("\\n")
         elif char == "\t":
             out.append("\\t")
-        elif code < 0x20 or code == 0x7F or char in "  ﻿":
+        elif needs_escape(char):
             out.append(f"\\u{code:04x}" if code > 0xFF else f"\\x{code:02x}")
         else:
             out.append(char)
@@ -90,7 +109,7 @@ def _bio(text: str, indent: str = "  ", key: str = "bio") -> list[str]:
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
     if not text:
         return []
-    if re.search(r"[\x00-\x08\x0b-\x1f\x7f  ﻿]", text) or any(line.endswith((" ", "\t")) for line in text.split("\n")):
+    if has_unprintable(text) or any(line.endswith((" ", "\t")) for line in text.split("\n")):
         return [f"{indent}{key}: {quote(text)}"]
     head = "|" + ("2" if text[0] in " \t" else "")
     return [f"{indent}{key}: {head}"] + [f"{indent}  {line}" if line else "" for line in text.split("\n")]
@@ -269,4 +288,4 @@ def partnership_events(partnerships) -> list[dict]:
     return events
 
 
-__all__ = ["quote", "person", "couple", "family", "spec_from_person", "event_pairs", "partnership_events", "parse_span"]
+__all__ = ["quote", "needs_escape", "has_unprintable", "person", "couple", "family", "spec_from_person", "event_pairs", "partnership_events", "parse_span"]
