@@ -124,6 +124,16 @@ def test_show_describes_a_person_as_the_site_sees_them(tmp_path, write_family, c
     assert "married" in out.lower() and "1862-06-14" in out and "Ben Alder" in out and "Cora Alder" in out
 
 
+def test_show_a_single_parent_family_next_to_a_couple_record(tmp_path, write_family, capsys):
+    write_family(tmp_path, "a: {name: {given: A}}\nb: {name: {given: B}}\nc: {name: {given: C}, parents: [a]}\na + b: {}\n")
+    capsys.readouterr()
+    assert run("show", "a", "--dir", tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "partner: B (b)" in out
+    assert "partner: ?" not in out
+    assert "children with no other parent recorded: C (c)" in out
+
+
 def test_show_an_unknown_id_is_an_error(tmp_path, write_family, capsys):
     write_family(tmp_path, BASE)
     assert run("show", "nobody", "--dir", tmp_path) == 2
