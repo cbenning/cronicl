@@ -5,7 +5,9 @@ import pytest
 
 from cronicl.cli import main
 from cronicl.core.inplace import InplaceError, rename, set_death_unknown, set_living
+from cronicl.core.recordedit import EditRefused, insert_key, record_text, set_value
 from cronicl.core.store import load_tree
+from cronicl.core.yamltext import load_text
 
 DOC = """\
 # the Alder line -- keep this comment
@@ -118,6 +120,62 @@ def test_edits_refuse_what_they_cannot_do_in_place():
         set_death_unknown("a:\n  name: {given: A}\n", "nobody")
 
 
+BIO_ENDING_IN_HASH = "ada:\n  name: {given: Ada}\n  bio: |\n    Notes.\n    # References\n\n# about bob\nbob:\n  name: {given: Bob}\n"
+
+
+def test_a_bio_line_that_starts_with_a_hash_stays_in_the_bio():
+    for edited in (set_living(BIO_ENDING_IN_HASH, "ada"), insert_key(BIO_ENDING_IN_HASH, "ada", "sex", "female")):
+        data = load_text(edited).data
+        assert data["ada"]["bio"] == "Notes.\n# References\n", edited
+        assert "# about bob\nbob:" in edited
+    assert record_text(BIO_ENDING_IN_HASH, "ada").endswith("    # References\n")
+
+
+def test_a_comment_after_the_record_still_belongs_to_the_next_one():
+    text = "ada:\n  name: {given: Ada}\n\n# about bob\nbob:\n  name: {given: Bob}\n"
+    assert set_living(text, "ada") == "ada:\n  name: {given: Ada}\n  living: true\n\n# about bob\nbob:\n  name: {given: Bob}\n"
+
+
+def test_edits_go_to_the_last_of_duplicated_keys_as_the_reader_uses_it():
+    text = "ada:\n  name: {given: Old}\nada:\n  name: {given: Ada}\n  living: false\n  living: false\n"
+    data = load_text(set_living(text, "ada")).data
+    assert data["ada"]["living"] == "true"
+    data = load_text(set_death_unknown(text, "ada")).data
+    assert data["ada"]["death"] == "unknown"
+    data = load_text(set_value(text, ("ada", "name", "given"), "New")).data
+    assert data["ada"]["name"]["given"] == "New"
+    text = "ada:\n  name: {given: A}\n  sex: male\n  sex: male\n"
+    assert load_text(set_value(text, ("ada", "sex"), "female")).data["ada"]["sex"] == "female"
+
+
+@pytest.mark.parametrize("text", [
+    "ada:\n  name: {given: A}\n  living: &l false\nbob:\n  living: *l\n",
+    "ada: &rec\n  name: {given: A}\nbob: *rec\n",
+    "ada: !!map &rec\n  name: {given: A}\nbob: *rec\n",
+    "ada:\n  name: !!map &n {given: A}\nbob:\n  name: *n\n",
+])
+def test_edits_refuse_records_with_anchors_or_aliases(text):
+    for pid in ("ada", "bob"):
+        with pytest.raises(InplaceError):
+            set_living(text, pid)
+        with pytest.raises(InplaceError):
+            set_death_unknown(text, pid)
+        with pytest.raises(EditRefused):
+            set_value(text, (pid, "sex"), "female")
+
+
+def test_rename_of_an_aliased_parents_list_changes_it_once():
+    text = "a:\n  name: {given: A}\nb:\n  parents: &p [a]\nc:\n  parents: *p\n"
+    new, _ = rename(text, "a", "zed")
+    assert new == "zed:\n  name: {given: A}\nb:\n  parents: &p [zed]\nc:\n  parents: *p\n"
+
+
+def test_a_block_scalar_living_is_refused_not_mangled():
+    text = "ada:\n  living: |\n    no\nbob:\n  name: {given: B}\n"
+    with pytest.raises(InplaceError):
+        set_living(text, "ada")
+
+
 def run(*argv):
     return main([str(a) for a in argv])
 
@@ -165,3 +223,13 @@ def test_edit_mark_commands_on_a_family_file(tmp_path, write_family, capsys):
     assert run("edit", "mark-living", "a", "--dir", tmp_path, "--apply") == 0
     assert "living: true" in (tmp_path / "family.yml").read_text(encoding="utf-8")
     assert run("edit", "mark-living", "nobody", "--dir", tmp_path, "--apply") == 2
+
+
+def test_rename_refuses_a_block_scalar_id_cleanly(tmp_path, write_family):
+    write_family(tmp_path, "a:\n  name: {given: A}\nb:\n  parents:\n    - |-\n      a\n")
+    before = (tmp_path / "family.yml").read_bytes()
+    assert run("rename", "a", "z", "--dir", tmp_path, "--apply") == 2
+    assert (tmp_path / "family.yml").read_bytes() == before
+    write_family(tmp_path, "a:\n  name: {given: A}\n")
+    (tmp_path / "site.yml").write_text("title: T\nschema_version: 3\nhome: |-\n  a\n", encoding="utf-8")
+    assert run("rename", "a", "z", "--dir", tmp_path, "--apply") == 2

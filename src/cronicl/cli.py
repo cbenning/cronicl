@@ -19,6 +19,7 @@ from .core.gaps import find_gaps
 from .core.gedcom import GedcomError, ImportRefused, decode_gedcom, import_nodes, parse_nodes, write_import_family
 from .core.generations import LayoutError
 from .core.new import append_text, plan_new_family
+from .core.safewrite import write_files
 from .core.show import describe
 from .core.living import is_living
 from .site.settings import privacy_settings
@@ -218,8 +219,7 @@ def _cmd_edit_family(args) -> int:
     for pid, path, changed, _ in results:
         print(f"{pid} ({path.relative_to(root).as_posix()}): " + (f"{word} {what}" if changed else "unchanged"))
     if args.apply:
-        for path, text in final.items():
-            path.write_bytes(text.encode("utf-8"))
+        write_files(final)
     elif any(changed for _, _, changed, _ in results):
         print("dry run; re-run with --apply (-a) to write these changes")
     return 0
@@ -282,8 +282,7 @@ def cmd_rename(args) -> int:
     if not args.apply:
         print("dry run; re-run with --apply (-a) to write these changes")
         return 0
-    for change in changes:
-        change.path.write_bytes(change.text.encode("utf-8"))
+    write_files({change.path: change.text for change in changes})
     print(f"renamed {args.old} to {args.new}")
     return 0
 

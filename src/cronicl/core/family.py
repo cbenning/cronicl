@@ -29,7 +29,7 @@ def family_files(data_dir: Path) -> list[Path]:
     if single.is_file():
         return [single]
     if folder.is_dir():
-        return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix == ".yml")
+        return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix == ".yml" and not p.name.startswith("."))
     return []
 
 
@@ -157,7 +157,7 @@ class _Reader:
 
     def couple(self, key: str, match, record, source: str, line: int) -> None:
         a, b = match.group(1), match.group(2)
-        if not (ID.match(a) and ID.match(b)):
+        if not (ID.fullmatch(a) and ID.fullmatch(b)):
             self.problem("E-RECORD-KEY", f"{key!r} is not a person id or a couple of two person ids joined by +", source, line)
             return
         if a == b:
@@ -315,7 +315,7 @@ def _read_texts(reader: "_Reader", texts: dict[str, str]) -> None:
             match = COUPLE.match(key) if "+" in key else None
             if match:
                 reader.couple(key, match, value, source, line)
-            elif ID.match(key):
+            elif ID.fullmatch(key):  # `$` alone would let a trailing newline through
                 if key in seen_people:
                     reader.problem("E-DUPLICATE-ID", f"{key!r} is already a person in another file", source, line)
                     continue

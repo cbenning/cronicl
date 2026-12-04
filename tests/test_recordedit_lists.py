@@ -196,3 +196,9 @@ def test_a_flow_list_that_would_grow_too_long_is_rewritten():
     text = f"a:\n  parents: [{long_name}-1, {long_name}-2]\n\nb: {{}}\n"
     new = list_add(text, ("a", "parents"), "p")
     assert reads(new)["a"]["parents"][-1] == "p" and new.endswith("\nb: {}\n")
+
+
+def test_list_replace_turns_a_plain_item_into_a_mapping():
+    text = "ada:\n  events:\n    - birthday\n    - {type: residence}\n"
+    new = list_replace(text, ("ada", "events"), 0, {"type": "census", "date": "1851"})
+    assert new == "ada:\n  events:\n    - {type: census, date: 1851}\n    - {type: residence}\n"
