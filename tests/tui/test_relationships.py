@@ -619,3 +619,56 @@ def test_a_search_is_cleared_after_a_pick_so_the_next_enter_is_not_new_person(tm
 
     query, rows = drive(tmp_path, script)
     assert query == "" and any("Third Person" in r for r in rows) and not any("Other Person" in r for r in rows)
+
+
+# ---- every parent link counts, birth or adoptive
+ADOPTED = FAMILY_THREE.replace("  parents: [byron-george, milbanke-annabella]\n", "  parents: [byron-george, milbanke-annabella]\n  adoptive-parents: [other-person]\n")
+
+
+def test_the_child_picker_does_not_offer_a_birth_child_raised_by_adoptive_parents(tmp_path):
+    folder(tmp_path, family=ADOPTED)
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "byron-george")
+        await palette_pick(pilot, "child")
+        return "\n".join(option_texts(app, "#people"))
+
+    listed = drive(tmp_path, script)
+    assert "Augusta Ada" not in listed and "Third Person" in listed
+
+
+def test_the_child_picker_does_not_offer_a_birth_ancestor_of_an_adoptee(tmp_path):
+    folder(tmp_path, family=ADOPTED)
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "lovelace-ada")
+        await palette_pick(pilot, "child")
+        return "\n".join(option_texts(app, "#people"))
+
+    listed = drive(tmp_path, script)
+    assert "George Byron" not in listed and "Annabella" not in listed and "Other Person" not in listed and "Third Person" in listed
+
+
+def test_the_parent_picker_does_not_offer_a_birth_child_raised_by_adoptive_parents(tmp_path):
+    folder(tmp_path, family=ADOPTED)
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "byron-george")
+        await palette_pick(pilot, "parents")
+        return "\n".join(option_texts(app, "#people"))
+
+    listed = drive(tmp_path, script)
+    assert "Augusta Ada" not in listed and "Third Person" in listed
+
+
+def test_adding_a_child_who_is_already_an_adoptive_child_changes_nothing(tmp_path):
+    folder(tmp_path, family=ADOPTED)
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "other-person")
+        before = staged(app)
+        ok = app.screen._existing_child("lovelace-ada")
+        await pilot.pause()
+        return ok, staged(app) == before
+
+    assert drive(tmp_path, script) == (True, True)

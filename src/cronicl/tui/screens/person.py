@@ -9,6 +9,7 @@ from textual.widgets import Footer, OptionList, Static
 from textual.widgets.option_list import Option
 
 from ...core.catalog import FIELDS
+from ...core.relations import all_children, all_parents
 from ..session import Unreadable
 from ...core.recordedit import EditRefused, add_couple_event, add_couple_record, couple_key, list_add, record_data, record_text, remove, set_value
 from ..recordview import Row, build
@@ -528,8 +529,7 @@ class PersonScreen(Screen):
     def _add_child(self) -> None:
         family = self.family
         relations = family.relations
-        children = {k for cid in relations.couples_of.get(self.pid, []) for k in relations.kids.get(cid, [])}
-        exclude = {self.pid} | ancestors(family, self.pid) | children
+        exclude = {self.pid} | ancestors(family, self.pid) | set(all_children(relations, self.pid))
 
         def picked(value) -> None:
             if value == PeoplePicker.NEW:  # existing people are linked as they are picked, in pick_child
@@ -544,6 +544,8 @@ class PersonScreen(Screen):
         """Make `child` a child of this person; False when that was refused."""
         family = self.family
         person = family.tree.people[child]
+        if self.pid in all_parents(family.relations, child):
+            return True  # already their parent (an adoptive one, say): nothing to add
         if len(person.parents) >= 2:
             self.app.notify(f"{family.name_of(child)} already has two parents", severity="warning")
             return False

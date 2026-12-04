@@ -13,6 +13,8 @@ from textual.widgets.option_list import Option
 
 from ...core.catalog import COUPLE_EVENT_TYPES, EVENT_TYPES, FIELDS, Field
 from ...core.dates import format_date, is_unknown, parse_date, parse_span
+from ...core.relations import ancestors as relations_ancestors
+from ...core.relations import descendants as relations_descendants
 from ...core.search import tokenize
 from ..widgets import dialog_room, fit
 
@@ -288,30 +290,13 @@ class PeoplePicker(_Base):
 
 
 def descendants(family, pid: str) -> set[str]:
-    """Everyone below `pid` through the children of their couples."""
-    seen: set[str] = set()
-    stack = [pid]
-    relations = family.relations
-    while stack:
-        current = stack.pop()
-        for cid in relations.couples_of.get(current, []):
-            for kid in relations.kids.get(cid, []):
-                if kid not in seen:
-                    seen.add(kid)
-                    stack.append(kid)
-    return seen
+    """Everyone below `pid` through any parent link, birth or adoptive."""
+    return relations_descendants(family.relations, pid)
 
 
 def ancestors(family, pid: str) -> set[str]:
-    """Everyone above `pid` through their parents."""
-    seen: set[str] = set()
-    stack = [pid]
-    while stack:
-        for parent in family.relations.parents.get(stack.pop(), []):
-            if parent not in seen:
-                seen.add(parent)
-                stack.append(parent)
-    return seen
+    """Everyone above `pid` through any parent link, birth or adoptive."""
+    return relations_ancestors(family.relations, pid)
 
 
 def editor_for(app, record_key: str, path: tuple, value: str):
