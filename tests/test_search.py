@@ -126,3 +126,23 @@ def test_search_finds_event_values_and_places(make_tree):
     ])
     assert [h.id for h in search_people(tree, "carpenter", today=date(2026, 1, 1))] == ["a"]
     assert [h.id for h in search_people(tree, "halifax", today=date(2026, 1, 1))] == ["a"]
+
+
+def test_repeated_searches_reuse_the_index_until_the_tree_changes(make_tree, monkeypatch):
+    import dataclasses
+
+    from cronicl.core import search
+
+    calls = []
+    real = search.build_relations
+    monkeypatch.setattr(search, "build_relations", lambda tree: calls.append(tree) or real(tree))
+    tree = sample(make_tree)
+    for query in ("s", "sm", "smi", "smith"):
+        search_people(tree, query, today=TODAY)
+    assert len(calls) == 1
+    tree.people["zoe-ng"] = dataclasses.replace(tree.people["zoe-ng"], surname="Smith")
+    assert "zoe-ng" in ids(search_people(tree, "smith", today=TODAY)) and len(calls) == 2
+    del tree.people["zoe-ng"]
+    assert "zoe-ng" not in ids(search_people(tree, "smith", today=TODAY)) and len(calls) == 3
+    hit = next(h for h in search_people(sample(make_tree), "bob 1950", today=TODAY) if h.id == "smith-bob")
+    assert hit.parents == ["John Smith", "Mary Brown"] and len(calls) == 4  # a different tree has its own index
