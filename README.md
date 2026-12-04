@@ -89,6 +89,8 @@ edit by hand, and the TUI changes only the lines it has to.
 - **Delete** a line with `d`. Ctrl+E edits the person's whole record as YAML.
 - **Fix warnings**: `F2` (or `w` on a person) lists everything `cronicl check` reports; Enter jumps to the line, `f`
   proposes the fix. A `death: no` is never turned into a death without asking: the default answer is "they are alive".
+  A death date written the GEDCOM way (`12 MAR 1950`) can be rewritten in cronicl form. No fix removes a death's
+  place, note or cite without naming them, and a misspelt key is not renamed onto a key the record already has.
 - **Nothing is written until you confirm.** Leaving a person, quitting, or applying a fix shows a diff of exactly
   which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file changed on
   disk while the TUI was open, nothing is written. Comments, blank lines and the order of your records stay as they
