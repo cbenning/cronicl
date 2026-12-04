@@ -153,3 +153,21 @@ def test_bad_site_links_are_reported(make_tree):
     tree = make_tree([{"id": "a", "given": "A"}])
     tree.site = {"edit_url": "https://example.org/x", "contact": "javascript:alert(1)"}
     assert [i.code for i in check_tree(tree)].count("W-BAD-LINK") == 2
+
+
+def test_a_cycle_through_birth_parents_is_found_when_adoptive_parents_exist(make_tree):
+    tree = make_tree([named("a", parents=["b"], adoptive_parents=["c"]), named("b", parents=["a"]), named("c")])
+    assert "E-CYCLE" in codes(check_tree(tree))
+
+
+def test_a_cycle_through_adoptive_parents_is_found(make_tree):
+    tree = make_tree([named("a", adoptive_parents=["b"]), named("b", adoptive_parents=["a"])])
+    assert "E-CYCLE" in codes(check_tree(tree))
+
+
+def test_every_member_of_a_cycle_is_reported_and_no_one_outside_it(make_tree):
+    # c is a descendant of the loop and d an ancestor of it; neither is their own ancestor.
+    people = [named("d"), named("a", parents=["c", "d"]), named("b", parents=["a"]), named("c", parents=["b"]), named("e", parents=["c"]), named("s", parents=["s"])]
+    for order in (people, people[::-1]):
+        issues = [i for i in check_tree(make_tree(order)) if i.code == "E-CYCLE"]
+        assert [i.message.split(":")[0] for i in issues] == ["a", "b", "c", "s"]

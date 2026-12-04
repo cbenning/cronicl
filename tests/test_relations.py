@@ -241,3 +241,24 @@ def test_partnership_starts_agree_across_qualifiers(make_tree):
     couple = build_relations(tree).couples["a+b"]
     assert len(couple.partnerships) == 1 and couple.partnerships[0].start == "1850-03"
     assert [i.code for i in build_relations(tree).issues] == []
+
+
+# ---- every parent link, for kinship rules (loops, counts)
+def test_all_parents_joins_birth_adoptive_and_down_declared_parents(make_tree):
+    from cronicl.core.relations import all_parents
+
+    tree = make_tree([named("a"), named("b", children=["c"]), named("d"), named("c", parents=["a"], adoptive_parents=["d"])])
+    rel = build_relations(tree)
+    assert rel.parents["c"] == ["d"]  # the tree draws the adoptive family
+    assert all_parents(rel, "c") == ["a", "b", "d"]
+    assert all_parents(rel, "a") == []
+
+
+def test_ancestors_and_descendants_follow_the_birth_line_of_an_adoptee(make_tree):
+    from cronicl.core.relations import ancestors, descendants
+
+    tree = make_tree([named("g"), named("a", parents=["g"]), named("d"), named("c", parents=["a"], adoptive_parents=["d"]), named("k", parents=["c"])])
+    rel = build_relations(tree)
+    assert ancestors(rel, "k") == {"c", "a", "g", "d"}
+    assert descendants(rel, "g") == {"a", "c", "k"}
+    assert descendants(rel, "d") == {"c", "k"}
