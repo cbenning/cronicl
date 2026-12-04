@@ -102,7 +102,9 @@ def test_site_yml_unknown_keys_with_suggestion(tmp_path, write):
         ("privacy:\n  living:\n", "E-PRIVACY-MODE"),
         ("privacy:\n  living: hidden\n  id_salt: [x]\n", "E-PRIVACY-SALT"),
         ("privacy:\n  living: hidden\n", "W-PRIVACY-NO-SALT"),
-        ("privacy:\n  living: placeholder\n  id_salt: ''\n", "W-PRIVACY-NO-SALT"),
+        ("privacy:\n  living: placeholder\n  id_salt: ''\n", "E-PRIVACY-NO-SALT"),
+        ("privacy:\n  living: placeholder\n", "E-PRIVACY-NO-SALT"),
+        ("privacy:\n  living: nope\n", "E-PRIVACY-NO-SALT"),  # a broken mode falls back to placeholder
         ("privacy:\n  cutoff_years: '100.0'\n", "W-PRIVACY-CUTOFF"),
         ("privacy:\n  cutoff_years: abc\n", "W-PRIVACY-CUTOFF"),
         ("title: [a]\n", "W-SITE-VALUE"),
@@ -129,7 +131,13 @@ def test_valid_site_values_are_clean(tmp_path, write, site_yml):
 
 
 def test_redaction_off_needs_no_salt(tmp_path, write):
-    assert "W-PRIVACY-NO-SALT" not in codes(issues_of(tmp_path, write, site_yml="privacy:\n  living: full\n"))
+    found = codes(issues_of(tmp_path, write, site_yml="privacy:\n  living: full\n"))
+    assert "W-PRIVACY-NO-SALT" not in found and "E-PRIVACY-NO-SALT" not in found
+
+
+def test_a_hidden_site_without_a_salt_is_only_warned(tmp_path, write):
+    found = codes(issues_of(tmp_path, write, site_yml="privacy:\n  living: hidden\n"))
+    assert "E-PRIVACY-NO-SALT" not in found  # hidden mode publishes no anonymised ids
 
 
 def test_gallery_extension_keys_exempt_only_from_the_unknown_key_warning(tmp_path, write):

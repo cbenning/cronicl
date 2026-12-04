@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from ..core.issues import Issue
+from ..core.slug import fold_slug, folds_cleanly
 from .settings import is_extension, parse_bool
 
 CORE_KEYS = ("type", "label")
@@ -76,6 +77,19 @@ def gallery_config(site: dict) -> dict | None:
     return {"type": kind.name, "label": _label(gallery.get("label")), "url": url, "portraits": parse_bool(gallery.get("portraits")) is not False}
 
 
+def namesakes(people: dict) -> dict[str, list[str]]:
+    """Each person whose name folds to the same gallery name as someone else's, with the ids of those others.
+
+    Pass the original tree's people: a living namesake who is redacted from the site can still be in the gallery.
+    """
+    by_name: dict[str, list[str]] = {}
+    for pid, person in people.items():
+        name = person.display_name
+        if (person.given or person.surname) and folds_cleanly(name) and fold_slug(name):
+            by_name.setdefault(fold_slug(name), []).append(pid)
+    return {pid: [x for x in ids if x != pid] for ids in by_name.values() if len(ids) > 1 for pid in ids}
+
+
 def gallery_issues(site: dict, people: dict) -> list[Issue]:
     issues: list[Issue] = []
     gallery = (site or {}).get("gallery")
@@ -106,5 +120,17 @@ def gallery_issues(site: dict, people: dict) -> list[Issue]:
             if person.gallery_id:
                 issues.append(
                     Issue("W-GALLERY-ID-UNUSED", f"{person.id}: refs.gallery is set but no usable gallery is configured", person.location)
+                )
+    else:
+        for pid, others in sorted(namesakes(people).items()):
+            person = people[pid]
+            if not person.gallery_id:
+                issues.append(
+                    Issue(
+                        "W-GALLERY-NAMESAKE",
+                        f"{pid}: shares the name {person.display_name!r} with {', '.join(sorted(others))}, so no photos are shown; "
+                        "set refs.gallery to their slug in the gallery",
+                        person.location,
+                    )
                 )
     return issues

@@ -9,7 +9,7 @@ import hashlib
 import re
 from datetime import date
 
-from .dates import parse_span, to_gedcom
+from .dates import parse_date, parse_span, to_gedcom
 from .issues import Issue
 from .living import counts_as_death, is_living
 from .model import Person, Tree
@@ -332,11 +332,23 @@ class _Export:
                 kids.setdefault(adopters, []).append(pid)
                 adopted.setdefault(adopters, set()).add(pid)
                 entries.setdefault(adopters, [])
+        # Families and children follow the reference order (`assign_xrefs`), never the ids themselves: those spell names,
+        # so their sorted position would say something about a person who is written as a placeholder or left out.
+        rank = {pid: n for n, pid in enumerate(self.order)}
+
+        def child_order(pid: str):
+            birth = people[pid].birth
+            born = None if pid in self.living or birth is None else parse_date(birth.date)  # a placeholder has no birth date
+            return (born is None, (born.year, born.month or 0, born.day or 0) if born else (), rank.get(pid, 0))
+
+        def family_order(key: tuple):
+            return sorted(rank[x] for x in key if x in rank), sorted(rank[c] for c in kids.get(key, []) if c in rank)
+
         fams: list[dict] = []
         number = 0
-        for key in sorted(entries):
+        for key in sorted(entries, key=family_order):
             partners = [x for x in key if x not in self.hidden]
-            children = [c for c in kids.get(key, []) if c not in self.hidden]
+            children = sorted((c for c in kids.get(key, []) if c not in self.hidden), key=child_order)
             if not partners or (len(partners) == 1 and not children):
                 continue
             redacted = any(x in self.living for x in key)
