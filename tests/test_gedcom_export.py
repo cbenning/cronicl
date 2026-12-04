@@ -320,3 +320,61 @@ def test_the_export_header_names_the_installed_version(tmp_path):
     text, _ = export_gedcom(Tree())
     assert cronicl.__version__ == version("cronicl")
     assert f"2 VERS {version('cronicl')}\n" in text
+
+
+def _records(text, tag):
+    """{xref: [lines]} for each level-0 record of a kind, in file order."""
+    out, current = {}, None
+    for line in text.splitlines():
+        if line.startswith("0 "):
+            parts = line.split()
+            current = parts[1] if len(parts) == 3 and parts[2] == tag else None
+            if current:
+                out[current] = []
+        elif current:
+            out[current].append(line)
+    return out
+
+
+def test_placeholder_children_follow_birth_dates_then_their_numbers(tmp_path, write_family):
+    from cronicl.core.gedcom_export import _Export
+
+    kids = "".join(f"a{c}:\n  name: {{given: N{c}}}\n  birth: 2010\n  parents: [zz-old]\n" for c in "abcdefgh")
+    write_family(
+        tmp_path,
+        "zz-old:\n  name: {given: Old}\n  birth: 1850\n  death: 1940\n"
+        "zz-young:\n  name: {given: Young}\n  birth: 1890\n  death: 1950\n  parents: [zz-old]\n"
+        "zz-elder:\n  name: {given: Elder}\n  birth: 1880-05\n  death: 1950\n  parents: [zz-old]\n"
+        "yy-undated:\n  name: {given: Undated}\n  death: 1950\n  parents: [zz-old]\n" + kids,
+    )
+    tree, _ = load_tree(tmp_path)
+    text = export(tree, mode="placeholder")
+    assert problems(text) == []
+    run = _Export(tree, "placeholder", 100, TODAY, {}, {}, False)
+    run.assign_xrefs()
+    (fam,) = _records(text, "FAM").values()
+    chil = [line.split()[2] for line in fam if line.startswith("1 CHIL")]
+    dated = [run.person_xref[p] for p in ("zz-elder", "zz-young")]
+    rest = sorted([run.person_xref[p] for p in ["yy-undated", *(f"a{c}" for c in "abcdefgh")]], key=lambda x: int(x[2:-1]))
+    assert chil == dated + rest  # a living child's birth date (hidden) plays no part; nor does any id
+
+
+def test_placeholder_family_numbers_do_not_follow_living_ids(tmp_path, write_family):
+    from cronicl.core.gedcom_export import _Export
+
+    partners = "".join(
+        f"p{c}:\n  name: {{given: N{c}}}\n  birth: 1990\nkid-{c}:\n  name: {{given: K{c}}}\n  birth: 2015\n  parents: [m-old, p{c}]\n"
+        for c in "abcdefgh"
+    )
+    write_family(tmp_path, "m-old:\n  name: {given: Old}\n  birth: 1900\n  death: 1990\n" + partners)
+    tree, _ = load_tree(tmp_path)
+    text = export(tree, mode="placeholder")
+    assert problems(text) == []
+    run = _Export(tree, "placeholder", 100, TODAY, {}, {}, False)
+    run.assign_xrefs()
+    by_xref = {v: k for k, v in run.person_xref.items()}
+    fams = _records(text, "FAM")
+    partner_order = [next(by_xref[line.split()[2]] for line in lines if line.split()[2] != run.person_xref["m-old"] and line.split()[1] in ("HUSB", "WIFE")) for lines in fams.values()]
+    assert list(fams) == [f"@F{n}@" for n in range(1, 9)]
+    assert partner_order == sorted(partner_order, key=lambda pid: int(run.person_xref[pid][2:-1]))  # by placeholder number
+    assert partner_order != sorted(partner_order)  # not by the real ids

@@ -368,8 +368,9 @@ def cmd_new(args) -> int:
 
 def cmd_search(args) -> int:
     tree, _ = load_tree(Path(args.dir))
+    cutoff = privacy_settings(tree.site).cutoff_years
     try:
-        hits = search_people(tree, " ".join(args.query), today=date.today(), limit=args.limit)
+        hits = search_people(tree, " ".join(args.query), today=date.today(), limit=args.limit, cutoff_years=cutoff)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -388,7 +389,7 @@ def cmd_search(args) -> int:
                 f"{(h.place or '-'):<{place_width}}  parents: {parents}"
             )
         if any(h.living for h in hits):
-            print("* = treated as living by the privacy rules (no death date and born <100 years ago, or undated)")
+            print(f"* = treated as living by the privacy rules (no death date and born <{cutoff} years ago, or undated)")
     return 0 if hits else 1
 
 

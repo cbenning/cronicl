@@ -120,7 +120,7 @@ none of them changes.
 | `init` | Create `site.yml` (with a random `id_salt`), `family.yml` with a short example, `family.schema.json`, `media/`, `archive/`. |
 | `check [--format json] [--strict]` | Report problems, with file and line. Exit 1 on errors (and on warnings with `--strict`). Also named `validate`. |
 | `show ID` | Print one person as the site sees them: record, parents, partners, children, siblings and where each record lives. |
-| `search WORD... [--limit N] [--format json]` | Fuzzy-find people and print their ids (name, id, years, places; typo- and accent-tolerant). `*` marks people the privacy rules treat as living. Exit 1 when nothing matches. |
+| `search WORD... [--limit N] [--format json]` | Fuzzy-find people and print their ids (name, id, years, places; typo- and accent-tolerant). `*` marks people the privacy rules treat as living (using `privacy.cutoff_years`). Exit 1 when nothing matches. |
 | `gaps [--limit N] [--format json]` | List people with missing names, dates, places or parents, best-connected first. |
 | `new --given G --surname S [...] [-a]` | Append one person record to `family.yml` (`--file` picks the file in a `family/` folder), with optional dates, places, parents (`--parents`), adoptive parents (`--adoptive-parents`), and `--partner ID` for an empty couple record. |
 | `rename OLD NEW [-a]` | Change a person's id everywhere it is used: the record key, `parents` and `adoptive-parents` lists, couple keys and `home` in `site.yml`. |
@@ -424,7 +424,8 @@ Warnings, and the rest:
 | `W-BIRTH-AFTER-DEATH`, `W-CHILD-BEFORE-PARENT`, `W-CHILD-AFTER-PARENT-DEATH` | plain years that contradict each other |
 | `E-PRIVACY-MODE` | `privacy` is not a mapping, or `privacy.living` is not `full`, `placeholder` or `hidden` |
 | `E-PRIVACY-SALT` | `privacy.id_salt` is a list or mapping |
-| `W-PRIVACY-NO-SALT` | redaction is on but there is no `id_salt`, so the anonymised ids can be guessed |
+| `E-PRIVACY-NO-SALT` | `privacy.living` is `placeholder` but there is no `id_salt`, so the anonymised ids can be guessed; `build` refuses until you set one |
+| `W-PRIVACY-NO-SALT` | `privacy.living` is `hidden` and there is no `id_salt` (nothing uses it yet, but switching to `placeholder` would) |
 | `W-PRIVACY-CUTOFF` | `privacy.cutoff_years` is not a whole number of at least 1; 100 is used |
 | `W-SITE-VALUE`, `W-PLACE-GROUPS` | a `site.yml` value of the wrong kind; it is ignored |
 | `W-NOINDEX-FILE` | (printed by `build`) a `robots.txt` or `_headers` in the output folder is yours, so noindex could not write its own |
@@ -469,7 +470,8 @@ as living: that is a reminder that they are all published.
 `cronicl build --out public` writes a folder of plain files that any static host can serve (see
 [Deploying](#deploying) and [Password protection](#password-protection)). Unless you configure a
 [photo gallery](#photo-gallery) or a [map](#map), the site makes no external requests: no web fonts, scripts or analytics are loaded
-from anywhere.
+from anywhere. An image in a `bio` or the `intro` is shown only when its path is inside `media/` (`![Ada](media/ada.jpg)`);
+one from anywhere else, such as `https://...`, is shown as its alt text.
 
 `site.yml` keys that shape the published site:
 
@@ -487,6 +489,7 @@ place_groups:                  # optional: fold a region into its country on the
 privacy:
   living: placeholder
   cutoff_years: 100
+  id_salt: 4f1c9a0b7e2d6a35       # any random text; required by placeholder (cronicl init writes one)
 ```
 
 `edit_url` must be an `https://` address containing `{id}`, `{line}` or both (`{file}` is the file holding the person's record, such as `family.yml`, URL-encoded with its slashes kept, and `{line}` its first line); `contact` must be `mailto:`, `http://` or `https://`.
@@ -677,7 +680,8 @@ gallery:
 - People are found by their name, turned into a lowercase-latin slug (`Zoë Müller` is `zoe-muller`), or, if that
   fails, by the one gallery entry with the same name. If a person is tagged differently in the gallery, put its slug
   in their record: `refs: {gallery: jane-doe}`. Two people with the same name need this too, because Fussel numbers the
-  second one. So do names with letters that have no plain-ASCII form (Cyrillic, Chinese, `ð`): Fussel transliterates
+  second one: a person who shares their name with anyone else in the family, living people included, gets no photos
+  until `refs.gallery` is set, so a dead John Smith never shows his living namesake's photos. So do names with letters that have no plain-ASCII form (Cyrillic, Chinese, `ð`): Fussel transliterates
   those its own way, so cronicl does not guess and shows no photos for them until `refs.gallery` is set.
 - People hidden or replaced by privacy redaction never get a photos block.
 - It needs a Fussel that writes `people.json` (gallery option `gallery.people.enable: true`, on by default). A
@@ -689,7 +693,8 @@ gallery:
 
 `cronicl check` reports `E-GALLERY-TYPE` (missing or unknown `type`), `E-GALLERY-URL` (missing or not an
 `http://` or `https://` address), `W-GALLERY-KEY` (a key that does nothing), `W-GALLERY-PORTRAITS` (`portraits` is
-not `true` or `false`), `W-GALLERY-SECRET` (a key named like a secret) and `W-GALLERY-ID-UNUSED` (a `refs.gallery` with no usable gallery). An invalid `gallery:` block is ignored
+not `true` or `false`), `W-GALLERY-SECRET` (a key named like a secret), `W-GALLERY-ID-UNUSED` (a `refs.gallery` with no usable gallery) and `W-GALLERY-NAMESAKE` (a person without
+`refs.gallery` who shares their name with someone else, so no photos are shown for them). An invalid `gallery:` block is ignored
 when building.
 
 Another gallery can be added later by registering a type in `galleries.py` and an adapter in `gallery.js`.
@@ -774,8 +779,9 @@ date counts as the *latest* year it allows (`BET 1920 AND 1950` is 1950), so an 
 living person; an ancestor written `birth: AFT 1700` with no `death` stays hidden until you add `death: unknown`
 (`cronicl gaps` lists such people). Nothing is ever inferred: `death: unknown`, or `edit mark-deceased`, is how you
 tell cronicl someone is dead. Living people are redacted before any
-output file is written, their ids are replaced by salted hashes, and partnership details (type, dates, notes)
-involving a living partner are dropped. Mentions of a living person's name inside someone else's biography are not detected.
+output file is written, their ids are replaced by salted hashes (so `placeholder` needs a `privacy.id_salt`; `init`
+writes a random one), and partnership details (type, dates, place) involving a living partner are dropped. A couple's
+`note` is never published, since no page shows it. Mentions of a living person's name inside someone else's biography are not detected.
 
 ## Where the format comes from
 

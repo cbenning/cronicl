@@ -215,8 +215,19 @@ def test_a_broken_privacy_setting_fails_closed_even_when_errors_are_ignored(tmp_
 
 
 def test_a_bad_cutoff_does_not_crash_the_build(tmp_path, write_family):
-    data = _site_with_a_living_person(tmp_path, write_family, "schema_version: 3\nprivacy:\n  living: placeholder\n  cutoff_years: abc\n")
+    data = _site_with_a_living_person(tmp_path, write_family, "schema_version: 3\nprivacy:\n  living: placeholder\n  cutoff_years: abc\n  id_salt: s\n")
     assert run("build", "--dir", data, "--out", tmp_path / "out") == 0
+    assert "Secretname" not in _everything(tmp_path / "out")
+
+
+def test_placeholder_without_a_salt_refuses_to_build_unless_errors_are_ignored(tmp_path, write_family, capsys):
+    data = _site_with_a_living_person(tmp_path, write_family, "schema_version: 3\nprivacy:\n  living: placeholder\n")
+    capsys.readouterr()
+    assert run("check", "--dir", data) == 1
+    assert "E-PRIVACY-NO-SALT" in capsys.readouterr().out
+    assert run("build", "--dir", data, "--out", tmp_path / "out") == 1
+    assert "E-PRIVACY-NO-SALT" in capsys.readouterr().out and not (tmp_path / "out").exists()
+    assert run("build", "--dir", data, "--out", tmp_path / "out", "--ignore-errors") == 0
     assert "Secretname" not in _everything(tmp_path / "out")
 
 

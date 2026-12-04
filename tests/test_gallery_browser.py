@@ -124,7 +124,7 @@ def test_gallery_in_a_real_browser(tmp_path):
     data, out = tmp_path / "fam", tmp_path / "out"
     assert main(["init", "--dir", str(data)]) == 0
     (data / "site.yml").write_text(
-        "title: T\nschema_version: 3\nprivacy:\n  living: placeholder\n  cutoff_years: 100\n"
+        "title: T\nschema_version: 3\nprivacy:\n  living: placeholder\n  cutoff_years: 100\n  id_salt: test-salt\n"
         f"gallery:\n  type: fussel\n  label: Family photos\n  url: {gallery_base}/photos\n",
         encoding="utf-8",
     )
