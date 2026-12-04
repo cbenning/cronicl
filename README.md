@@ -94,10 +94,12 @@ edit by hand, and the TUI changes only the lines it has to.
   A death date written the GEDCOM way (`12 MAR 1950`) can be rewritten in cronicl form. No fix removes a death's
   place, note or cite without naming them, and a misspelt key is not renamed onto a key the record already has.
 - **Nothing is written until you confirm.** Leaving a person, quitting, or applying a fix shows a diff of exactly
-  which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file changed on
-  disk while the TUI was open, nothing is written. Comments, blank lines and the order of your records stay as they
-  were; a record written as a one-line `{...}` is rewritten in block style only when an edit needs more room, and
-  the diff shows it. Writes are atomic, and CRLF line endings and a byte-order mark are kept.
+  which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file's content
+  changed on disk while the TUI was open (a plain `touch` does not count) or a file is read-only, nothing is written.
+  Comments, blank lines and the order of your records stay as they were; a record written as a one-line `{...}` is
+  rewritten in block style only when an edit needs more room, and the diff shows it. Writes are atomic: every file is
+  prepared before any is replaced, and if one still fails the review says which files were written. CRLF line
+  endings and a byte-order mark are kept.
 - `F1` or `?` shows the keys. With more than one file in `family/`, a new person made with Ctrl+N asks which file it
   goes in; a child, parent or partner made from a person goes in that person's file.
 
