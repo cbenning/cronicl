@@ -13,7 +13,7 @@ import re
 import yaml
 
 from .emit import has_unprintable, quote
-from .inplace import _last_line_end, _newline, _split_bom
+from .inplace import _last_line_end, _newline, _node_line_end, _split_bom, content_end, has_anchor
 from .yamltext import Mapping, Sequence, load_text, locate
 
 LONG = 100  # the longest line the editor writes into a flow mapping
@@ -66,7 +66,7 @@ def _check_plain(node, body: str, seen: set, parent=None) -> None:
     seen.add(id(node))
     if parent is not None and not (parent.start_mark.index <= node.start_mark.index and node.end_mark.index <= parent.end_mark.index):
         raise EditRefused(ALIAS_MESSAGE)
-    if body[node.start_mark.index:node.start_mark.index + 1] == "&":
+    if has_anchor(body, node):
         raise EditRefused(ALIAS_MESSAGE)
     if isinstance(node, yaml.MappingNode):
         for k, v in node.value:
@@ -78,13 +78,17 @@ def _check_plain(node, body: str, seen: set, parent=None) -> None:
 
 
 def _find_record(root, key: str, *, body: str | None = None):
+    """The record's (key node, value node); the last one when the key is written twice, as the reader uses it."""
     wanted = _norm_key(key)
+    found = None
     for key_node, value_node in root.value:
         if _norm_key(key_node.value) == wanted:
-            if body is not None:
-                _check_plain(value_node, body, set())
-            return key_node, value_node
-    raise EditRefused(f"there is no record {key!r}")
+            found = key_node, value_node
+    if found is None:
+        raise EditRefused(f"there is no record {key!r}")
+    if body is not None:
+        _check_plain(found[1], body, set())
+    return found
 
 
 def _norm_key(key: str) -> str:
@@ -97,7 +101,7 @@ def _norm_key(key: str) -> str:
 def _step(node, step):
     """The (key_node or None, value_node) for `step` inside a mapping (by key) or a sequence (by index); None if absent."""
     if isinstance(node, yaml.MappingNode) and isinstance(step, str):
-        for key_node, value_node in node.value:
+        for key_node, value_node in reversed(node.value):  # the last of a repeated key is the one the reader uses
             if key_node.value == step:
                 return key_node, value_node
     elif isinstance(node, yaml.SequenceNode) and isinstance(step, int) and 0 <= step < len(node.value):
@@ -126,7 +130,7 @@ def record_span(text: str, key: str) -> tuple[int, int] | None:
     except EditRefused:
         return None
     start = body.rfind("\n", 0, key_node.start_mark.index) + 1
-    end = _last_line_end(body, value_node.end_mark.index if value_node.end_mark.index > key_node.end_mark.index else key_node.end_mark.index)
+    end = _entry_line_end(body, key_node, value_node)
     return len(bom) + start, len(bom) + end
 
 
@@ -220,6 +224,13 @@ def _splice(body: str, edits: list[tuple[int, int, str]]) -> str:
     for start, end, repl in sorted(edits, reverse=True):
         body = body[:start] + repl + body[end:]
     return body
+
+
+def _entry_line_end(body: str, key_node, value_node) -> int:
+    """The index just past the last line of `key: value` (the key's line when the value is blank)."""
+    if value_node.end_mark.index > key_node.end_mark.index:
+        return _last_line_end(body, value_node.end_mark.index, max(content_end(body, key_node), content_end(body, value_node)))
+    return _node_line_end(body, key_node)
 
 
 def _line_start(body: str, index: int) -> int:
@@ -351,7 +362,7 @@ def _fill_blank(body: str, trail, data, nl: str, key: str | None = None) -> str:
         raise EditRefused("that list item is empty")
     if isinstance(data, dict):
         # a blank record or nested mapping: block lines under the key
-        at = _last_line_end(body, key_node.end_mark.index)
+        at = _node_line_end(body, key_node)
         indent = " " * (key_node.start_mark.column + 2)
         lines = []
         for k, v in data.items():
@@ -391,13 +402,13 @@ def _insert_into(body: str, root, trail, parent_path, key: str, value, nl: str) 
     indent_col = mapping.value[0][0].start_mark.column if mapping.value else trail[-1][0].start_mark.column + 2
     lines = _entry(" " * indent_col, key, value, nl)
     if prev is not None:
-        at = _last_line_end(body, prev[1].end_mark.index)
+        at = _node_line_end(body, prev[1])
     elif mapping.value and body[_line_start(body, mapping.value[0][0].start_mark.index):mapping.value[0][0].start_mark.index].strip() == "":
         at = _line_start(body, mapping.value[0][0].start_mark.index)
     elif mapping.value:
-        at = _last_line_end(body, mapping.value[0][1].end_mark.index)
+        at = _node_line_end(body, mapping.value[0][1])
     else:
-        at = _last_line_end(body, trail[-1][0].end_mark.index)
+        at = _node_line_end(body, trail[-1][0])
     prefix = "" if at == 0 or body[at - 1] == "\n" else nl
     return body[:at] + prefix + nl.join(lines) + nl + body[at:]
 
@@ -428,7 +439,7 @@ def _rewrite(body: str, record: str, data: dict) -> str:
     root = _root(body)
     key_node, value_node = _find_record(root, record)
     start = _line_start(body, key_node.start_mark.index)
-    end = _last_line_end(body, value_node.end_mark.index if value_node.end_mark.index > key_node.end_mark.index else key_node.end_mark.index)
+    end = _entry_line_end(body, key_node, value_node)
     key_text = body[key_node.start_mark.index:key_node.end_mark.index]
     return body[:start] + render_record(key_text, data, _newline(body)) + body[end:]
 
@@ -518,7 +529,7 @@ def _remove_one(body: str, parent, key_node, value_node, path: tuple, nl: str) -
         item = value_node
         start = _line_start(body, item.start_mark.index)
         dash = body.rfind("-", start, item.start_mark.index)
-        end = _last_line_end(body, item.end_mark.index)
+        end = _node_line_end(body, item)
         return body[:start] + body[end:]
     index = next(i for i, (k, _) in enumerate(entries) if k is key_node)
     if parent.flow_style:
@@ -527,7 +538,7 @@ def _remove_one(body: str, parent, key_node, value_node, path: tuple, nl: str) -
     if first_on_line:
         raise _NeedsRewrite(path[0])
     start = _line_start(body, key_node.start_mark.index)
-    end = _last_line_end(body, value_node.end_mark.index if value_node.end_mark.index > key_node.end_mark.index else key_node.end_mark.index)
+    end = _entry_line_end(body, key_node, value_node)
     return body[:start] + body[end:]
 
 
@@ -598,7 +609,7 @@ def _list_add(text: str, path: tuple, item) -> str:
     line_start = _line_start(body, first.start_mark.index)
     dash_col = len(body[line_start:first.start_mark.index]) - len(body[line_start:first.start_mark.index].lstrip())
     rendered = _inline(item) if isinstance(item, (dict, list)) else quote(str(item), flow=False)
-    at = _last_line_end(body, node.value[-1].end_mark.index)
+    at = _node_line_end(body, node.value[-1])
     prefix = "" if at == 0 or body[at - 1] == "\n" else nl
     return bom + body[:at] + prefix + " " * dash_col + "- " + rendered + nl + body[at:]
 
@@ -618,7 +629,7 @@ def list_replace(text: str, path: tuple, index: int, item) -> str:
         raise EditRefused("there is no such list item")
     node = trail[-1][1]
     start = node.start_mark.index
-    end = node.end_mark.index if node.flow_style else start + len(body[start:_last_line_end(body, node.end_mark.index)].rstrip("\r\n"))
+    end = node.end_mark.index if node.flow_style else start + len(body[start:_node_line_end(body, node)].rstrip("\r\n"))
     new = body[:start] + _inline(item) + body[end:]
     if _line_len(new, start) > LONG + 20:
         data = record_data(text, path[0])
