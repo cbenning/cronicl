@@ -286,3 +286,18 @@ def test_locate_is_cached_for_the_same_text():
     from cronicl.core.yamltext import locate
 
     assert locate(BLOCK) is locate(BLOCK)
+
+
+@pytest.mark.parametrize("value", ["A\x85B", "Oâ\x80\x99Brien", "end￿"])
+@pytest.mark.parametrize("old", ['"Ada"', "'Ada'", "Ada"])
+def test_set_value_escapes_what_yaml_cannot_hold(value, old):
+    text = f"ada:\n  name: {{given: {old}}}\n  sex: female\n"
+    out = set_value(text, ("ada", "name", "given"), value)
+    assert load_text(out).data["ada"]["name"]["given"] == value, out
+    out = set_value(text, ("ada", "sex"), value)
+    assert load_text(out).data["ada"]["sex"] == value, out
+
+
+def test_set_value_of_blank_lines_only_does_not_crash():
+    out = set_value(BLOCK, ("lovelace-ada", "sex"), "\n\n")
+    assert load_text(out).data["lovelace-ada"]["sex"] == ""

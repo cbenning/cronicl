@@ -12,7 +12,7 @@ import re
 
 import yaml
 
-from .emit import quote
+from .emit import has_unprintable, quote
 from .inplace import _last_line_end, _newline, _split_bom
 from .yamltext import Mapping, Sequence, load_text, locate
 
@@ -193,7 +193,7 @@ def _entry(indent: str, key: str, value, nl: str) -> list[str]:
 
 def _literal(indent: str, key: str, text: str) -> list[str]:
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
-    if re.search(r"[\x00-\x08\x0b-\x1f\x7f  ﻿]", text) or any(line.endswith((" ", "\t")) for line in text.split("\n")):
+    if not text or has_unprintable(text) or any(line.endswith((" ", "\t")) for line in text.split("\n")):
         return [f"{indent}{key}: {quote(text)}"]
     head = "|" + ("2" if text[0] in " \t" else "")
     return [f"{indent}{key}: {head}"] + [f"{indent}  {line}" if line else "" for line in text.split("\n")]
@@ -246,7 +246,7 @@ def _render_scalar(old_node, value: str, *, flow: bool, key_indent: int | None, 
         lines = _literal(" " * (key_indent or 0), "x", value)
         head = lines[0].split(": ", 1)[1]
         return nl.join([head] + lines[1:])
-    if old_node is not None and old_node.style in ('"', "'") and value and not re.search(r"[\x00-\x1f\x7f\\\"'\n]", value):
+    if old_node is not None and old_node.style in ('"', "'") and value and not re.search(r"[\t\n\\\"']", value) and not has_unprintable(value):
         return f"{old_node.style}{value}{old_node.style}"
     return quote(value, flow=flow)
 
