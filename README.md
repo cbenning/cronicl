@@ -104,7 +104,9 @@ as before.
 Every command that works on a cronicl folder takes `--dir DIR` (`-C DIR`), before or after the subcommand.
 If it is omitted, `$CRONICL_DIR` is used, and failing that the current directory. Every command that writes
 files previews by default and needs `--apply` (`-a`). Writers change only the lines they must: comments, blank
-lines and the order of records stay as you left them.
+lines and the order of records stay as you left them. Every result is read back before it is written, and the files
+a command changes are replaced together and atomically: if any of them cannot be written (a read-only file, say),
+none of them changes.
 
 | Command | What it does |
 |---|---|

@@ -659,7 +659,20 @@ def _find_couple(text: str, a: str, b: str):
     return None
 
 
+def without_empty_root(text: str) -> str:
+    """The text without a `{}` that is the whole document (an empty family), so records can follow its comments."""
+    bom, body = _split_bom(text)
+    root = locate(body)
+    if isinstance(root, yaml.MappingNode) and root.flow_style and not root.value:
+        start, end = root.start_mark.index, root.end_mark.index
+        if body[_line_start(body, start):start].strip() == "" and body[end:].startswith(("\n", "\r\n")):
+            end += 2 if body[end] == "\r" else 1  # the line held only `{}`: it goes too
+        return bom + body[:start] + body[end:]
+    return text
+
+
 def _append_block(text: str, block_key: str, data: dict) -> str:
+    text = without_empty_root(text)
     nl = "\r\n" if "\r\n" in text else "\n"
     block = render_record(block_key, data, nl)
     if not text.strip():
