@@ -192,3 +192,54 @@ def test_a_source_with_a_page_becomes_the_cite_and_keeps_the_page(tmp_path):
     text = (first / "family.yml").read_text(encoding="utf-8")
     assert "cite: Parish book" in text
     assert "3 PAGE 12" in out1 and (second / "family.yml").read_text(encoding="utf-8") == text and out1 == out2
+
+
+# Couple types and custom events that GEDCOM writes as EVEN + TYPE (#37) -----------------------------------------
+
+EVEN_FAMILY = """\
+a-ann:
+  name: {given: Ann, surname: A}
+  sex: female
+  events:
+    - {type: pilgrimage, date: ABT 1840, place: Rome, note: On foot}
+    - {type: title, value: Countess}
+b-bea:
+  name: {given: Bea, surname: B}
+  sex: female
+c-cal:
+  name: {given: Cal, surname: C}
+  sex: male
+d-dan:
+  name: {given: Dan, surname: D}
+  sex: male
+e-eve:
+  name: {given: Eve, surname: E}
+  parents: [c-cal, d-dan]
+a-ann + b-bea:
+  events:
+    - {type: civil-union, date: 2005-06-01, place: Leeds, note: Small party}
+    - {type: separation, date: 2010}
+a-ann + c-cal:
+  events:
+    - {type: partnership, date: 1990}
+c-cal + d-dan:
+  events:
+    - {type: engagement, date: 1999-05}
+    - {type: marriage, date: 2000-06-01, place: Paris}
+"""
+
+
+def test_couple_types_and_custom_events_survive_export_then_import(tmp_path, write_family):
+    folder = tmp_path / "orig"
+    write_family(folder, EVEN_FAMILY)
+    original, issues = load_tree(folder)
+    assert not [i for i in issues if i.severity == "error"], issues
+    again, text = reimport(original, tmp_path)
+    before, after = shape(original), shape(again)
+    assert set(before) == set(after)
+    for name in before:
+        assert before[name] == after[name], name
+    # the engagement and the marriage are one family, and the child is on it
+    [fam] = [record for record in text.split("\n0 ") if "1 ENGA" in record]
+    assert "1 MARR" in fam and "1 CHIL" in fam
+    assert text.count("1 ENGA") == 1 and text.count("1 CHIL") == 1

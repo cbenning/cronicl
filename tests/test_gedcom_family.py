@@ -34,7 +34,7 @@ def test_gedcom_dates_convert_to_the_new_grammar(gedcom, expected):
     assert parse_date(expected) is not None or parse_span(expected) is not None
 
 
-@pytest.mark.parametrize("gedcom", ["32 MAR 1950", "@#DJULIAN@ 12 MAR 1750", "1750/51", "12 1950", "BET 1900", "FROM", "ABT ABT 1850", "FROM ABT 1900 TO 1950", "BET 1900 AND", ""])
+@pytest.mark.parametrize("gedcom", ["32 MAR 1950", "@#DJULIAN@ 12 MAR 1750", "12 1950", "BET 1900", "FROM", "ABT ABT 1850", "FROM ABT 1900 TO 1950", "BET 1900 AND", ""])
 def test_unconvertible_gedcom_dates_stay_as_written(gedcom):
     assert from_gedcom(gedcom) == (gedcom.strip(), False)
 

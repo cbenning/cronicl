@@ -9,7 +9,9 @@ _CRONICL = re.compile(r"^(~?)(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")  # a plain dat
 _KEYWORD = re.compile(rf"^(ABT|CAL|EST|BEF|AFT)\s+{_PLAIN}$", re.I)
 _BETWEEN = re.compile(rf"^BET\s+{_PLAIN}\s+AND\s+{_PLAIN}$", re.I)
 _SPAN = re.compile(rf"^(?:FROM\s+({_PLAIN})(?:\s+TO\s+({_PLAIN}))?|TO\s+({_PLAIN}))$", re.I)
-_GEDCOM_PLAIN = re.compile(r"^(?:(\d{1,2})\s+)?(?:([A-Z]{3})\s+)?(\d{3,4})$")
+_GEDCOM_PLAIN = re.compile(r"^(?:(\d{1,2})\s+)?(?:([A-Z]{3})\s+)?(\d{3,4})(?:/(\d{1,2}))?$")
+_CALENDAR = re.compile(r"@#D([^@]*)@", re.I)  # a GEDCOM calendar escape: @#DGREGORIAN@, @#DJULIAN@, @#DHEBREW@ ...
+_INTERPRETED = re.compile(r"^INT\s+(.+?)\s*\((.*)\)$", re.I | re.S)
 _MONTHS = {
     m: i
     for i, m in enumerate(
@@ -231,11 +233,15 @@ def _gedcom_plain(text: str) -> str | None:
     match = _GEDCOM_PLAIN.match(text.strip().upper())
     if not match:
         return None
-    day, month, year = match.groups()
+    day, month, year, dual = match.groups()
     if day and not month:
         return None
     if month and month not in _MONTHS:
         return None
+    if dual:  # a dual year such as 1700/01 (the old and the new style year): the later one is today's reckoning
+        step = 10 ** len(dual)
+        later = int(year) - int(year) % step + int(dual)
+        year = str(later if later > int(year) else later + step)
     out = f"{int(year):04d}"
     if month:
         out += f"-{_MONTHS[month]:02d}"
@@ -244,12 +250,27 @@ def _gedcom_plain(text: str) -> str | None:
     return out if parse_date(out) is not None else None
 
 
+def gedcom_date_phrase(text: str) -> str | None:
+    """The phrase of an interpreted GEDCOM date (`INT 1850 (eighteen fifty)` is `eighteen fifty`), else None."""
+    match = _INTERPRETED.match(text.strip())
+    return (match.group(2).strip() or None) if match else None
+
+
 def from_gedcom(text: str) -> tuple[str, bool]:
-    """Convert a GEDCOM date phrase to cronicl form. Returns (value, ok); on failure value is the original text."""
+    """Convert a GEDCOM date phrase to cronicl form. Returns (value, ok); on failure value is the original text.
+
+    The Gregorian calendar escape is dropped; a date in any other calendar (Julian, Hebrew, French) is not converted.
+    An interpreted date (`INT 1850 (eighteen fifty)`) converts to its date; `gedcom_date_phrase` gives the phrase.
+    """
     raw = text.strip()
     if raw.startswith("(") and raw.endswith(")") and len(raw) > 2:
         return raw[1:-1].strip(), False  # a date phrase: free text, as written
-    up = " ".join(raw.upper().split())
+    calendars = {name.strip().upper() for name in _CALENDAR.findall(raw)}
+    if calendars - {"GREGORIAN"}:
+        return raw, False
+    interpreted = _INTERPRETED.match(_CALENDAR.sub(" ", raw).strip())
+    inner = interpreted.group(1) if interpreted else re.sub(r"^INT\s+", "", _CALENDAR.sub(" ", raw).strip(), flags=re.I)
+    up = " ".join(inner.upper().split())
     keyword = re.match(r"^(ABT|CAL|EST|BEF|AFT)\s+(.+)$", up)
     if keyword:
         inner = _gedcom_plain(keyword.group(2))

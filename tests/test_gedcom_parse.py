@@ -59,3 +59,9 @@ def test_decode_rejects_ansel():
 def test_decode_rejects_invalid_utf8():
     with pytest.raises(GedcomError):
         decode_gedcom(b"0 HEAD\n1 CHAR UTF-8\n1 NAME \xff\xfe\n")
+
+
+@pytest.mark.parametrize("charset, encoded", [("ISO-8859-1", "latin-1"), ("LATIN1", "latin-1"), ("MACINTOSH", "mac_roman")])
+def test_decode_latin1_and_macintosh(charset, encoded):
+    data = f"0 HEAD\n1 CHAR {charset}\n0 @I1@ INDI\n1 NAME René /Dupé/\n".encode(encoded)
+    assert "René /Dupé/" in decode_gedcom(data)

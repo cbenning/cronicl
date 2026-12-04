@@ -149,10 +149,10 @@ def test_annulment_and_engagement():
     assert engaged.partnerships == [Partnership("y-b", type="engagement", start="1949")]
 
 
-def test_enga_next_to_marr_stays_in_extra():
+def test_enga_next_to_marr_is_the_engagement_before_that_marriage():
     owner = owner_of(FAM_HEAD + "1 MARR\n2 DATE 1950\n1 ENGA\n2 DATE 1949\n0 TRLR\n")
-    assert [(p.type, p.start) for p in owner.partnerships] == [("marriage", "1950")]
-    assert "1 ENGA" in owner.gedcom_extra and "2 DATE 1949" in owner.gedcom_extra
+    assert [(p.type, p.start) for p in owner.partnerships] == [("engagement", "1949"), ("marriage", "1950")]
+    assert "ENGA" not in (owner.gedcom_extra or "")
 
 
 def test_bare_marr_invents_nothing_but_marr_y_is_a_marriage():
@@ -403,3 +403,65 @@ def test_a_stale_set_aside_file_is_removed_by_an_import_with_nothing_set_aside(t
     text = "0 HEAD\n0 @I1@ INDI\n1 NAME A /B/\n0 TRLR\n"
     write_import_family(from_text(text), tmp_path, text.encode(), "x.ged")
     assert not stale.exists()
+
+
+# Events, notes and dates that used to be lost (#37) --------------------------------------------------------------
+
+
+def test_a_burial_with_a_date_cronicl_cannot_read_keeps_it_as_text_like_a_birth():
+    result = from_text("0 @I1@ INDI\n1 NAME A /B/\n1 BURI\n2 DATE 32 MAR 1950\n2 PLAC Leeds\n1 CHR\n2 DATE Spring 1890\n0 TRLR\n")
+    person = result.people[0]
+    assert [(e.type, e.date, e.place) for e in person.events] == [("burial", "32 MAR 1950", "Leeds"), ("christening", "Spring 1890", None)]
+    assert not person.gedcom_extra
+    assert [i.code for i in result.issues] == ["W-DATE-UNPARSED", "W-DATE-UNPARSED"]
+
+
+def test_an_even_with_a_type_is_a_person_event():
+    person = owner_of(
+        "0 @I1@ INDI\n1 NAME A /X/\n1 EVEN Earl\n2 TYPE title\n2 DATE 1900\n"
+        "1 EVEN\n2 TYPE pilgrimage\n2 DATE ABT 1840\n2 PLAC Rome\n2 NOTE On foot\n2 AGE 30\n0 TRLR\n"
+    )
+    assert [(e.type, e.date, e.place, e.value, e.note) for e in person.events] == [
+        ("title", "1900", None, "Earl", None), ("pilgrimage", "ABT 1840", "Rome", None, "On foot"),
+    ]
+    assert person.gedcom_extra == "1 EVEN\n2 TYPE pilgrimage\n2 AGE 30"  # the unmapped line keeps its event's type
+
+
+def test_couple_evens_begin_and_end_partnerships():
+    owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE civil-union\n2 DATE 2005\n2 PLAC Leeds\n1 EVEN\n2 TYPE separation\n2 DATE 2010\n0 TRLR\n")
+    assert owner.partnerships == [Partnership("y-b", type="civil-union", start="2005", place="Leeds", end="2010", end_reason="separation")]
+    assert not owner.gedcom_extra
+    owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE partnership\n0 TRLR\n")
+    assert owner.partnerships == [Partnership("y-b", type="partnership")]
+    owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE Marriage\n2 DATE 1950\n1 EVEN\n2 TYPE Divorce\n0 TRLR\n")
+    assert owner.partnerships == [Partnership("y-b", type="marriage", start="1950", end="unknown", end_reason="divorce")]
+    owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE residence\n2 DATE 1905\n0 TRLR\n")  # not a partnership: set aside as before
+    assert owner.partnerships == [] and "2 TYPE residence" in owner.gedcom_extra
+
+
+def test_shared_note_records_are_resolved():
+    result = from_text(
+        "0 @I1@ INDI\n1 NAME A /B/\n1 NOTE @N1@\n1 BIRT\n2 DATE 1900\n2 NOTE @N2@\n"
+        "0 @N1@ NOTE A long life\n1 CONT by the sea.\n0 @N2@ NOTE At home\n0 @N3@ NOTE Unused\n0 TRLR\n"
+    )
+    person = result.people[0]
+    assert person.body == "A long life\nby the sea."
+    assert person.birth.extra["note"] == "At home"
+    assert not person.gedcom_extra and result.skipped.get("NOTE") == 1
+
+
+def test_an_escaped_at_sign_note_is_text_not_a_pointer():
+    person = owner_of("0 @I1@ INDI\n1 NAME A /X/\n1 NOTE @@home@@\n1 BIRT\n2 DATE 1900\n2 NOTE @@work@@\n0 TRLR\n")
+    assert person.body == "@home@" and person.birth.extra["note"] == "@work@"
+
+
+def test_an_interpreted_date_keeps_its_phrase_as_a_note():
+    person = owner_of("0 @I1@ INDI\n1 NAME A /X/\n1 BIRT\n2 DATE INT 1850 (eighteen fifty)\n0 TRLR\n")
+    assert person.birth.date == "1850" and person.birth.extra["note"] == "Date as recorded: eighteen fifty"
+
+
+def test_a_julian_date_is_kept_as_text_and_warned():
+    result = from_text("0 @I1@ INDI\n1 NAME A /X/\n1 BIRT\n2 DATE @#DJULIAN@ 12 FEB 1700\n0 TRLR\n")
+    assert result.people[0].birth.date == "@#DJULIAN@ 12 FEB 1700"
+    [issue] = result.issues
+    assert issue.code == "W-DATE-UNPARSED" and "calendar" in issue.message
