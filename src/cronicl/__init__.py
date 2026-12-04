@@ -1,6 +1,4 @@
-from importlib.metadata import PackageNotFoundError, version
+"""cronicl: a family tree kept as plain text."""
 
-try:
-    __version__ = version("cronicl")
-except PackageNotFoundError:  # run from a source tree that was never installed
-    __version__ = "0+unknown"
+# The one place the version is written: pyproject.toml reads it from here (hatch dynamic version).
+__version__ = "1.4.1"
