@@ -8,7 +8,7 @@ from textual.containers import VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Footer, Label, Static
 
-from ..session import DiskChanged, Session, Unreadable
+from ..session import DiskChanged, PartialWrite, ReloadFailed, Session, Unreadable
 
 
 def diff_text(session: Session) -> Text:
@@ -56,8 +56,18 @@ class DiffScreen(Screen[str]):
         except Unreadable as exc:
             self.query_one("#diff-message", Label).update(f"[b red]{exc}[/] Nothing was written. Esc keeps editing.")
             return
+        except ReloadFailed as exc:
+            self.query_one("#diff-text", Static).update(diff_text(self.session))
+            self.query_one("#diff-message", Label).update(f"[b yellow]All changes were written, but reading the files back failed: {exc.__cause__}.[/] Esc goes back.")
+            return
+        except PartialWrite as exc:
+            self.query_one("#diff-text", Static).update(diff_text(self.session))  # the written files are no longer pending
+            self.query_one("#diff-message", Label).update(
+                f"[b red]Wrote {', '.join(exc.written)}, but could not write {', '.join(exc.failed)}: {exc.cause}.[/] The rest is still staged. Esc keeps editing."
+            )
+            return
         except (OSError, UnicodeDecodeError) as exc:
-            self.query_one("#diff-message", Label).update(f"[b red]Could not write: {exc}.[/] Your changes are still staged. Esc keeps editing.")
+            self.query_one("#diff-message", Label).update(f"[b red]Could not write: {exc}.[/] Nothing was written; your changes are still staged. Esc keeps editing.")
             return
         self.dismiss("written")
 

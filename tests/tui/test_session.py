@@ -1,10 +1,11 @@
 import os
+from pathlib import Path
 
 import pytest
 
 from conftest import FAMILY, SITE, folder
 from cronicl.core.recordedit import set_value
-from cronicl.tui.session import DiskChanged, Session, Unreadable
+from cronicl.tui.session import DiskChanged, PartialWrite, ReloadFailed, Session, Unreadable
 
 
 def session_for(tmp_path, family=FAMILY, **kw):
@@ -165,8 +166,122 @@ def test_a_partial_multi_file_write_does_not_make_the_written_file_look_stale(tm
         return real(src, dst)
 
     monkeypatch.setattr("cronicl.tui.session.os.replace", flaky)
-    with pytest.raises(PermissionError):
+    with pytest.raises(PartialWrite):
         session.commit()
     monkeypatch.setattr("cronicl.tui.session.os.replace", real)
     session.commit()  # the retry writes only the second file and does not call the first one changed on disk
     assert "sex: male" in (tmp_path / "family" / "two.yml").read_text(encoding="utf-8")
+
+
+def two_files(tmp_path):
+    (tmp_path / "site.yml").write_text(SITE, encoding="utf-8")
+    (tmp_path / "family").mkdir()
+    (tmp_path / "family" / "one.yml").write_text("a: {name: {given: A}}\n", encoding="utf-8")
+    (tmp_path / "family" / "two.yml").write_text("b: {name: {given: B}}\n", encoding="utf-8")
+    session = Session(tmp_path)
+    session.stage("family/one.yml", set_value(session.staged["family/one.yml"], ("a", "sex"), "male"))
+    session.stage("family/two.yml", set_value(session.staged["family/two.yml"], ("b", "sex"), "male"))
+    return session
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write a read-only file")
+def test_a_read_only_file_stops_the_whole_commit_before_anything_is_written(tmp_path):
+    session = two_files(tmp_path)
+    os.chmod(tmp_path / "family" / "two.yml", 0o444)
+    with pytest.raises(PermissionError):
+        session.commit()
+    assert (tmp_path / "family" / "one.yml").read_text(encoding="utf-8") == "a: {name: {given: A}}\n"
+    assert sorted(p.name for p in (tmp_path / "family").iterdir()) == ["one.yml", "two.yml"]
+    assert session.changed_names() == ["family/one.yml", "family/two.yml"]
+
+
+def test_every_temp_file_is_written_before_any_file_is_replaced(tmp_path, monkeypatch):
+    session = two_files(tmp_path)
+    real = os.replace
+    seen = []
+
+    def watch(src, dst):
+        seen.append(sorted(p.name for p in Path(dst).parent.iterdir() if p.name.startswith(".")))
+        return real(src, dst)
+
+    monkeypatch.setattr("cronicl.tui.session.os.replace", watch)
+    session.commit()
+    assert len(seen[0]) == 2  # both temp files exist when the first replace runs
+
+
+def test_a_replace_that_fails_midway_says_which_files_were_written(tmp_path, monkeypatch):
+    session = two_files(tmp_path)
+    real = os.replace
+    calls = []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) == 2:
+            raise PermissionError("read-only")
+        return real(src, dst)
+
+    monkeypatch.setattr("cronicl.tui.session.os.replace", flaky)
+    with pytest.raises(PartialWrite) as err:
+        session.commit()
+    assert err.value.written == ["family/one.yml"] and err.value.failed == ["family/two.yml"]
+    assert "family/one.yml" in str(err.value) and "family/two.yml" in str(err.value)
+    assert session.changed_names() == ["family/two.yml"]  # the written file is no longer pending
+    assert "sex: male" in (tmp_path / "family" / "one.yml").read_text(encoding="utf-8")
+    assert sorted(p.name for p in (tmp_path / "family").iterdir()) == ["one.yml", "two.yml"]  # no temp file left behind
+
+
+def test_a_touched_file_does_not_block_saving(tmp_path):
+    session = session_for(tmp_path)
+    session.stage("family.yml", set_value(session.staged["family.yml"], ("lovelace-ada", "sex"), "other"))
+    path = tmp_path / "family.yml"
+    os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 5_000_000_000))
+    session.commit()
+    assert "sex: other" in path.read_text(encoding="utf-8")
+
+
+def test_a_save_elsewhere_right_after_loading_is_not_overwritten(tmp_path, monkeypatch):
+    folder(tmp_path)
+    path = tmp_path / "family.yml"
+    real = Path.read_bytes
+    done = []
+
+    def read_then_someone_saves(self):
+        data = real(self)
+        if self.name == "family.yml" and not done:
+            done.append(True)
+            path.write_text(FAMILY + "# saved elsewhere\n", encoding="utf-8")
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", read_then_someone_saves)
+    session = Session(tmp_path)
+    monkeypatch.setattr(Path, "read_bytes", real)
+    session.stage("family.yml", set_value(session.staged["family.yml"], ("lovelace-ada", "sex"), "other"))
+    with pytest.raises(DiskChanged):
+        session.commit()
+    assert path.read_text(encoding="utf-8").endswith("# saved elsewhere\n")
+
+
+def test_a_failing_reload_after_a_write_is_not_reported_as_a_write_failure(tmp_path, monkeypatch):
+    session = session_for(tmp_path)
+    session.stage("family.yml", set_value(session.staged["family.yml"], ("lovelace-ada", "sex"), "other"))
+
+    def broken(data_dir, stamps=None):
+        raise OSError("cannot read")
+
+    monkeypatch.setattr("cronicl.tui.session.read_disk", broken)
+    with pytest.raises(ReloadFailed) as err:
+        session.commit()
+    assert not isinstance(err.value, OSError) and "could not write" not in str(err.value).lower()
+    assert "sex: other" in (tmp_path / "family.yml").read_text(encoding="utf-8")
+    assert not session.changed
+
+
+def test_a_new_file_gets_the_usual_mode_not_0600(tmp_path):
+    session = two_files(tmp_path)
+    session.stage("family/three.yml", "c: {name: {given: C}}\n")
+    old = os.umask(0o022)
+    try:
+        session.commit()
+    finally:
+        os.umask(old)
+    assert (os.stat(tmp_path / "family" / "three.yml").st_mode & 0o777) == 0o644
