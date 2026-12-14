@@ -88,6 +88,24 @@ def test_living_flag_follows_the_existing_rules_without_inference(make_tree):
     assert abby.living is True  # no dates at all: unknown, so flagged
 
 
+def test_living_flag_uses_the_cutoff_years(make_tree):
+    tree = sample(make_tree)
+    assert search_people(tree, "bob 1950", today=TODAY)[0].living is True
+    assert search_people(tree, "bob 1950", today=TODAY, cutoff_years=50)[0].living is False
+
+
+def test_cli_uses_the_sites_cutoff_years(tmp_path, write, capsys):
+    write(tmp_path, "site.yml", "title: T\nschema_version: 3\nprivacy:\n  cutoff_years: 25\n")
+    write(tmp_path, "family.yml", "smith-bob:\n  name: {given: Bob, surname: Smith}\n  birth: 1950\n")
+    capsys.readouterr()
+    assert main(["search", "bob", "--format", "json", "--dir", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["living"] is False
+    assert main(["search", "bob", "--dir", str(tmp_path)]) == 0
+    assert "*" not in capsys.readouterr().out
+    write(tmp_path, "family.yml", "smith-bob:\n  name: {given: Bob, surname: Smith}\n  birth: 2010\n")
+    assert main(["search", "bob", "--dir", str(tmp_path)]) == 0
+    assert "born <25 years ago" in capsys.readouterr().out
+
 def test_cli_text_json_and_exit_codes(tmp_path, write, capsys):
     write(tmp_path, "site.yml", "title: T\nschema_version: 3\n")
     write(tmp_path, "family.yml", "smith-bob:\n  name: {given: Bob, surname: Smith}\n  birth: 1950\n")

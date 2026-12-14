@@ -1,0 +1,10 @@
+# expect: E-CYCLE@2, E-CYCLE@6
+a:
+  name: {given: A}
+  parents: [b]
+  adoptive-parents: [c]
+b:
+  name: {given: B}
+  parents: [a]
+c:
+  name: {given: C}

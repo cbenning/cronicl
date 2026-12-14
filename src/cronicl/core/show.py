@@ -35,6 +35,11 @@ def describe(tree: Tree, relations: Relations, pid: str) -> str:
         out.append("  birth parents: " + ", ".join(_name(tree, p) for p in birth))
     for cid in relations.couples_of.get(pid, []):
         couple = relations.couples[cid]
+        kids = relations.kids.get(cid, [])
+        if len(couple.partners) < 2:  # a single-parent group: children with no other parent, and no partner to name
+            if kids:
+                out.append("  children with no other parent recorded: " + ", ".join(_name(tree, k) for k in kids))
+            continue
         partner = next((p for p in couple.partners if p != pid), None)
         who = _name(tree, partner) if partner else "?"
         facts = []
@@ -48,7 +53,6 @@ def describe(tree: Tree, relations: Relations, pid: str) -> str:
             if other == couple.partners[1]:
                 record = f"   [couple record: {source}:{line}]"
         out.append(f"  partner: {who}" + (f" — {'; '.join(facts)}" if facts else "") + record)
-        kids = relations.kids.get(cid, [])
         if kids:
             out.append("    children: " + ", ".join(_name(tree, k) for k in kids))
     siblings = sorted({c for p in parents for cid in relations.couples_of.get(p, []) for c in relations.kids.get(cid, []) if c != pid})

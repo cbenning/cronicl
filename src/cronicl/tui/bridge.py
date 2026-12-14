@@ -9,9 +9,11 @@ from pathlib import Path
 
 def call(func, **options) -> tuple[int, str]:
     """Call a `cmd_*` function of cronicl.cli with these options; return (exit status, what it printed)."""
+    from ..cli import run_command
+
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = func(Namespace(**options))
+        code = run_command(func, Namespace(**options))
     return code, (out.getvalue() + err.getvalue()).strip()
 
 

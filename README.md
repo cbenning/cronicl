@@ -81,20 +81,28 @@ edit by hand, and the TUI changes only the lines it has to.
   Warnings are marked in the list.
 - **Edit a person** as their record: one field per line, and Enter on a line opens an editor that fits it. Text is
   plain, dates read back to you as you type (and F2 to F7 insert *about*, *before*, *after*, *between*, *from-to* and
-  *unknown*), `sex` and event types are lists, parents and partners are picked by name from a list that never offers
-  someone who would make a loop. Long text and raw YAML open a text box (Ctrl+S saves).
+  *unknown*), `sex` and event types are lists, and parents, children and partners are picked by name from a list.
+  The parent and child pickers never offer someone who would make a loop (through birth or adoptive parents); the
+  partner picker never offers the person's own parents or children. Places, media files and event types can also be
+  typed: Enter keeps what you typed unless it matches a suggestion exactly; ↓ moves to a suggestion. Long text
+  and raw YAML open a text box (Ctrl+S saves; Esc asks before throwing away what you typed).
 - **Add things** with `a`: a searchable list of the fields this record does not have yet, each event type, a partner
   (with the marriage date and place) and a child. Choosing "New person…" in any picker creates one. The child and parent pickers stay open for more picks:
   Enter adds the highlighted person, Esc is done (a person's parent picker closes by itself at two parents).
 - **Delete** a line with `d`. Ctrl+E edits the person's whole record as YAML.
 - **Fix warnings**: `F2` (or `w` on a person) lists everything `cronicl check` reports; Enter jumps to the line, `f`
   proposes the fix. A `death: no` is never turned into a death without asking: the default answer is "they are alive".
+  A death date written the GEDCOM way (`12 MAR 1950`) can be rewritten in cronicl form. No fix removes a death's
+  place, note or cite without naming them, and a misspelt key is not renamed onto a key the record already has.
 - **Nothing is written until you confirm.** Leaving a person, quitting, or applying a fix shows a diff of exactly
-  which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file changed on
-  disk while the TUI was open, nothing is written. Comments, blank lines and the order of your records stay as they
-  were; a record written as a one-line `{...}` is rewritten in block style only when an edit needs more room, and
-  the diff shows it. Writes are atomic, and CRLF line endings and a byte-order mark are kept.
-- `F1` or `?` shows the keys. A family with more than one file in `family/` asks which file a new person goes in.
+  which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file's content
+  changed on disk while the TUI was open (a plain `touch` does not count) or a file is read-only, nothing is written.
+  Comments, blank lines and the order of your records stay as they were; a record written as a one-line `{...}` is
+  rewritten in block style only when an edit needs more room, and the diff shows it. Writes are atomic: every file is
+  prepared before any is replaced, and if one still fails the review says which files were written. CRLF line
+  endings and a byte-order mark are kept.
+- `F1` or `?` shows the keys. With more than one file in `family/`, a new person made with Ctrl+N asks which file it
+  goes in; a child, parent or partner made from a person goes in that person's file.
 
 Without a terminal (a pipe, a script) a bare `cronicl` still prints the usage error, and every other command works
 as before.
@@ -104,20 +112,24 @@ as before.
 Every command that works on a cronicl folder takes `--dir DIR` (`-C DIR`), before or after the subcommand.
 If it is omitted, `$CRONICL_DIR` is used, and failing that the current directory. Every command that writes
 files previews by default and needs `--apply` (`-a`). Writers change only the lines they must: comments, blank
-lines and the order of records stay as you left them.
+lines and the order of records stay as you left them. Every result is read back before it is written, and a
+command that changes several files checks and prepares all of them before replacing any, so a read-only file or a
+full disk stops it with nothing written. Each file is replaced as a whole (a crash leaves the old file or the new one,
+never half of one); its mode is kept, but its owner, ACLs and hard links are not, and a single file mounted into a
+container cannot be replaced. If a replace fails after another has happened, the error names the files already written.
 
 | Command | What it does |
 |---|---|
 | `init` | Create `site.yml` (with a random `id_salt`), `family.yml` with a short example, `family.schema.json`, `media/`, `archive/`. |
 | `check [--format json] [--strict]` | Report problems, with file and line. Exit 1 on errors (and on warnings with `--strict`). Also named `validate`. |
 | `show ID` | Print one person as the site sees them: record, parents, partners, children, siblings and where each record lives. |
-| `search WORD... [--limit N] [--format json]` | Fuzzy-find people and print their ids (name, id, years, places; typo- and accent-tolerant). `*` marks people the privacy rules treat as living. Exit 1 when nothing matches. |
+| `search WORD... [--limit N] [--format json]` | Fuzzy-find people and print their ids (name, id, years, places; typo- and accent-tolerant). `*` marks people the privacy rules treat as living (using `privacy.cutoff_years`). Exit 1 when nothing matches. |
 | `gaps [--limit N] [--format json]` | List people with missing names, dates, places or parents, best-connected first. |
 | `new --given G --surname S [...] [-a]` | Append one person record to `family.yml` (`--file` picks the file in a `family/` folder), with optional dates, places, parents (`--parents`), adoptive parents (`--adoptive-parents`), and `--partner ID` for an empty couple record. |
 | `rename OLD NEW [-a]` | Change a person's id everywhere it is used: the record key, `parents` and `adoptive-parents` lists, couple keys and `home` in `site.yml`. |
 | `edit mark-deceased ID... [-a]` | Write `death: unknown` for the named people (no date needed). All ids are validated first. |
 | `edit mark-living ID... [-a]` | Write `living: true` for the named people. |
-| `import-gedcom FILE [-a]` | One-time GEDCOM import into `family.yml`; archives the original file. |
+| `import-gedcom FILE [-a]` | One-time GEDCOM import into `family.yml`; archives the original file. Refuses (exit 2) when `family.yml` already has people or cannot be read, or the file has no people; the preview says so too. |
 | `export-gedcom [--out FILE] [--include-living] [--no-extra] [--ignore-errors]` | Write the family as a GEDCOM 5.5.1 file ([details](#gedcom-export)). Never changes your data; like `build`, it stops (exit 1) if `check` finds errors, unless `--ignore-errors`. |
 | `build [--out OUT] [--ignore-errors]` | Run `check`, then generate the static site (default `OUT` is `<dir>/out`). |
 | `serve [--out OUT] [--port N] [--ignore-errors]` | Build and serve locally. |
@@ -337,8 +349,9 @@ the person's page, in the side panel and as ticks on their bar in the timeline; 
 as facts. Known types read as words (`burial` is "buried", `immigration` "immigrated", `residence` "lived",
 `occupation` with a value "worked as Teacher"); others are shown as written. People treated as living under
 redaction never have events, notes or sources published. `import-gedcom` maps individual events and attributes
-(BAPM, CHR, CONF, BURI, CREM, IMMI, EMIG, NATU, RESI, OCCU, EDUC, RELI, NATI, GRAD, RETI, CENS, WILL, PROB) to
-`events:`; a family's MARR, DIV, ENGA and ANUL become events in the couple's record; whatever it cannot map goes to
+(BAPM, CHR, CONF, BURI, CREM, IMMI, EMIG, NATU, RESI, OCCU, EDUC, RELI, NATI, GRAD, RETI, CENS, WILL, PROB, and
+`EVEN` with a `TYPE`) to `events:`; a family's MARR, DIV, ENGA and ANUL, and an `EVEN` of type `civil-union`,
+`partnership`, `separation` or `end`, become events in the couple's record; whatever it cannot map goes to
 `archive/gedcom-extra.yml`, which nothing reads. Search also finds event places and values.
 
 ### Citations
@@ -398,7 +411,7 @@ Warnings, and the rest:
 | `W-FLOW-COMMA` | an empty key inside `{...}`: probably an unquoted comma (`place: London, England`) |
 | `W-BLANK` | a known key with no value |
 | `W-DUPLICATE-KEY` | the same key twice in one block; the later value wins |
-| `W-DATE-UNPARSED`, `W-DATE-SPAN`, `W-END-BEFORE-START` | a date that is not one of the forms above; a span where one date is meant; an end before its start |
+| `W-DATE-UNPARSED`, `W-DATE-SPAN`, `W-END-BEFORE-START` | a date that is not one of the forms above; a span where one date is meant; an end before its start, including a divorce or other ending dated before every marriage or other beginning of the couple |
 | `W-BAD-SEX` | `sex` is not `male`, `female`, `unknown` or `other` |
 | `W-LIVING-FALSE` | `living:` is not `true`; it is ignored (dates decide), so say `death: unknown` for someone who has died |
 | `W-EVENT-IS-FIELD`, `W-EVENT-ONCE`, `W-EVENT-PLACEMENT` | a birth or death in `events` (use the field); two burials or cremations; a marriage or divorce in a person's events (put it in the couple's record) |
@@ -410,7 +423,8 @@ Warnings, and the rest:
 | `W-BIRTH-AFTER-DEATH`, `W-CHILD-BEFORE-PARENT`, `W-CHILD-AFTER-PARENT-DEATH` | plain years that contradict each other |
 | `E-PRIVACY-MODE` | `privacy` is not a mapping, or `privacy.living` is not `full`, `placeholder` or `hidden` |
 | `E-PRIVACY-SALT` | `privacy.id_salt` is a list or mapping |
-| `W-PRIVACY-NO-SALT` | redaction is on but there is no `id_salt`, so the anonymised ids can be guessed |
+| `E-PRIVACY-NO-SALT` | `privacy.living` is `placeholder` but there is no `id_salt`, so the anonymised ids can be guessed; `build` refuses until you set one |
+| `W-PRIVACY-NO-SALT` | `privacy.living` is `hidden` and there is no `id_salt` (nothing uses it yet, but switching to `placeholder` would) |
 | `W-PRIVACY-CUTOFF` | `privacy.cutoff_years` is not a whole number of at least 1; 100 is used |
 | `W-SITE-VALUE`, `W-PLACE-GROUPS` | a `site.yml` value of the wrong kind; it is ignored |
 | `W-NOINDEX-FILE` | (printed by `build`) a `robots.txt` or `_headers` in the output folder is yours, so noindex could not write its own |
@@ -455,7 +469,8 @@ as living: that is a reminder that they are all published.
 `cronicl build --out public` writes a folder of plain files that any static host can serve (see
 [Deploying](#deploying) and [Password protection](#password-protection)). Unless you configure a
 [photo gallery](#photo-gallery) or a [map](#map), the site makes no external requests: no web fonts, scripts or analytics are loaded
-from anywhere.
+from anywhere. An image in a `bio` or the `intro` is shown only when its path is inside `media/` (`![Ada](media/ada.jpg)`);
+one from anywhere else, such as `https://...`, is shown as its alt text.
 
 `site.yml` keys that shape the published site:
 
@@ -473,6 +488,7 @@ place_groups:                  # optional: fold a region into its country on the
 privacy:
   living: placeholder
   cutoff_years: 100
+  id_salt: 4f1c9a0b7e2d6a35       # any random text; required by placeholder (cronicl init writes one)
 ```
 
 `edit_url` must be an `https://` address containing `{id}`, `{line}` or both (`{file}` is the file holding the person's record, such as `family.yml`, URL-encoded with its slashes kept, and `{line}` its first line); `contact` must be `mailto:`, `http://` or `https://`.
@@ -487,7 +503,8 @@ you edit it; do not use it to publish. Before publishing, set `privacy.living` t
 
 Every page uses relative addresses, so the site works at the root of a domain or in a subfolder
 (`example.com/family/`). Each build clears only the files it generates, so `rsync --delete` of the output
-folder is safe. A build reads only the data folder, not its git history, so a shallow clone works.
+folder is safe. A build leaves a `.cronicl-build` file in the output folder; without it, a build refuses to replace
+folders or files it generates (`data/`, `tree/`, `media/`, `index.html`, `style.css` and the like) that it finds there, unless the folder holds the `viewer.js`, `layout.json` and `index.json` of an older build. It never builds into a folder that would delete the data. A build reads only the data folder, not its git history, so a shallow clone works.
 
 ### GitHub Pages
 
@@ -662,7 +679,8 @@ gallery:
 - People are found by their name, turned into a lowercase-latin slug (`Zoë Müller` is `zoe-muller`), or, if that
   fails, by the one gallery entry with the same name. If a person is tagged differently in the gallery, put its slug
   in their record: `refs: {gallery: jane-doe}`. Two people with the same name need this too, because Fussel numbers the
-  second one. So do names with letters that have no plain-ASCII form (Cyrillic, Chinese, `ð`): Fussel transliterates
+  second one: a person who shares their name with anyone else in the family, living people included, gets no photos
+  until `refs.gallery` is set, so a dead John Smith never shows his living namesake's photos. So do names with letters that have no plain-ASCII form (Cyrillic, Chinese, `ð`): Fussel transliterates
   those its own way, so cronicl does not guess and shows no photos for them until `refs.gallery` is set.
 - People hidden or replaced by privacy redaction never get a photos block.
 - It needs a Fussel that writes `people.json` (gallery option `gallery.people.enable: true`, on by default). A
@@ -674,7 +692,8 @@ gallery:
 
 `cronicl check` reports `E-GALLERY-TYPE` (missing or unknown `type`), `E-GALLERY-URL` (missing or not an
 `http://` or `https://` address), `W-GALLERY-KEY` (a key that does nothing), `W-GALLERY-PORTRAITS` (`portraits` is
-not `true` or `false`), `W-GALLERY-SECRET` (a key named like a secret) and `W-GALLERY-ID-UNUSED` (a `refs.gallery` with no usable gallery). An invalid `gallery:` block is ignored
+not `true` or `false`), `W-GALLERY-SECRET` (a key named like a secret), `W-GALLERY-ID-UNUSED` (a `refs.gallery` with no usable gallery) and `W-GALLERY-NAMESAKE` (a person without
+`refs.gallery` who shares their name with someone else, so no photos are shown for them). An invalid `gallery:` block is ignored
 when building.
 
 Another gallery can be added later by registering a type in `galleries.py` and an adapter in `gallery.js`.
@@ -708,9 +727,11 @@ an existing file.
   person, under `_`-prefixed tags where the importer maps the tag itself (an `AGE` line set aside under `BURI` comes
   back as `_BURI`, so it never becomes a second burial); lines that point at other records or belong to a family
   block are not written, and a warning counts them. `--no-extra` leaves them all out. Families, remarriages and
-  sources keep their shape. What GEDCOM 5.5.1 has no tag for does not come back as itself: couple events such as
-  `civil-union` and `separation`, a couple's other events such as `residence`, and your own event types such as
-  `pilgrimage`, are written as `EVEN` lines with a `TYPE`, and a re-import sets those aside in `archive/gedcom-extra.yml`. A `SOUR` with a `PAGE` becomes `cite`
+  sources keep their shape; an engagement followed by a marriage is one `FAM` with both events and the children.
+  What GEDCOM 5.5.1 has no tag for is written as an `EVEN` line with a `TYPE`: couple events such as `civil-union`,
+  `partnership` and `separation`, and your own event types such as `pilgrimage`, come back as themselves on
+  re-import. A couple's other events such as `residence` do not: a re-import sets those aside in
+  `archive/gedcom-extra.yml`. A `SOUR` with a `PAGE` becomes `cite`
   and the `PAGE` is kept with it in the same way.
 
 ## Map
@@ -757,8 +778,9 @@ date counts as the *latest* year it allows (`BET 1920 AND 1950` is 1950), so an 
 living person; an ancestor written `birth: AFT 1700` with no `death` stays hidden until you add `death: unknown`
 (`cronicl gaps` lists such people). Nothing is ever inferred: `death: unknown`, or `edit mark-deceased`, is how you
 tell cronicl someone is dead. Living people are redacted before any
-output file is written, their ids are replaced by salted hashes, and partnership details (type, dates, notes)
-involving a living partner are dropped. Mentions of a living person's name inside someone else's biography are not detected.
+output file is written, their ids are replaced by salted hashes (so `placeholder` needs a `privacy.id_salt`; `init`
+writes a random one), and partnership details (type, dates, place) involving a living partner are dropped. A couple's
+`note` is never published, since no page shows it. Mentions of a living person's name inside someone else's biography are not detected.
 
 ## Where the format comes from
 

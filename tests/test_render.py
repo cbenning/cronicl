@@ -159,12 +159,46 @@ def test_spouse_payload_carries_partnership_text(make_tree):
     )
     spouse = person_payload(tree, "a")["spouses"][0]
     assert spouse["id"] == "b" and "marriage" not in spouse
-    assert spouse["partnerships"] == [
-        {
-            "type": "marriage", "start": "1975", "end": "1990", "end_reason": "divorce", "place": "Surrey, BC",
-            "note": None, "text": "Married 1975 – divorced 1990 (Surrey, BC)",
-        }
-    ]
+    assert spouse["partnerships"] == [{"text": "Married 1975 – divorced 1990 (Surrey, BC)"}]  # only what a page shows
+
+
+def test_a_couple_note_is_published_nowhere(tmp_path, make_tree):
+    from cronicl.core.model import Partnership
+
+    tree = make_tree(
+        [
+            p("a", "Al", "Roe", birth=Event(date="1900"), death=Event(date="1970"),
+              partnerships=[Partnership("b", type="marriage", start="1925", note="Qqcouplenote")]),
+            p("b", "Bea", "Roe", birth=Event(date="1902"), death=Event(date="1980")),
+            p("c", "Cy", "Roe", birth=Event(date="1930"), death=Event(date="1990"), parents=["a", "b"]),
+        ]
+    )
+    tree.site = {}
+    build_site(tree, tmp_path, today=TODAY)
+    found = read_all(tmp_path)
+    assert "Married 1925" in found["p/a/index.html"].decode("utf-8")
+    for rel, data in found.items():
+        assert b"Qqcouplenote" not in data, rel
+
+
+def test_bio_images_load_only_from_media(tmp_path, make_tree):
+    body = (
+        "![Qqtracker](https://evil.example/pixel.gif) ![Qqproto](//evil.example/x.png) ![Qqdata](data:image/png;base64,AA==)\n\n"
+        "![Qqup](../secret.jpg) ![Qqescape](media/../../etc/passwd.jpg) ![Qqabs](/media/a.jpg)\n\n"
+        "![Ada at ten](media/ada.jpg) [a link stays](https://example.org/)"
+    )
+    tree = make_tree([p("a", "Ada", "Roe", birth=Event(date="1900"), death=Event(date="1970"), body=body)])
+    tree.site = {}
+    build_site(tree, tmp_path, today=TODAY)
+    for rel in ("p/a/index.html", "data/people/a.json"):
+        text = (tmp_path / rel).read_text(encoding="utf-8")
+        assert "evil.example" not in text and "data:image" not in text and "secret.jpg" not in text, rel
+        assert "passwd" not in text and "/media/a.jpg" not in text, rel
+        for alt in ("Qqtracker", "Qqproto", "Qqdata", "Qqup", "Qqescape", "Qqabs"):
+            assert alt in text, (rel, alt)  # an image that may not load is shown as its alt text
+    html = json.loads((tmp_path / "data/people/a.json").read_text(encoding="utf-8"))["bodyHtml"]
+    assert html.count("<img") == 1 and '<img src="media/ada.jpg" alt="Ada at ten"' in html
+    assert '<a href="https://example.org/">a link stays</a>' in html
 
 
 def test_partnership_text_wording():
@@ -738,3 +772,55 @@ def test_surnames_that_do_not_fold_to_ascii_get_their_own_groups(tmp_path, make_
     home = (tmp_path / "index.html").read_text(encoding="utf-8")
     for anchor in anchors[:-1]:
         assert f'href="people/index.html#s-{anchor}"' in home  # the home page's surname pills land on the same groups
+
+
+def test_a_name_shared_with_another_person_finds_no_photos_without_refs_gallery(tmp_path, make_tree):
+    people = [
+        p("smith-john", "John", "Smith", birth=Event(date="1900"), death=Event(date="1970")),
+        p("smith-john-2", "John", "Smith", birth=Event(date="2000"), parents=["smith-john"]),  # living: redacted
+        p("muller-zoe", "Zoë", "Müller", birth=Event(date="1900"), death=Event(date="1970")),
+        p("muller-zoe-2", "Zoe", "Muller", birth=Event(date="1901"), death=Event(date="1971"), gallery_id="zoe-muller-2"),
+        p("roe-ann", "Ann", "Roe", birth=Event(date="1900"), death=Event(date="1970")),
+    ]
+    tree = _gallery_site(make_tree, people, privacy={"living": "placeholder", "id_salt": "s"})
+    build_site(tree, tmp_path, today=TODAY)
+    assert 'id="gallery"' not in _page(tmp_path, "smith-john")  # the living namesake's photos could show here
+    assert 'id="gallery"' not in _page(tmp_path, "muller-zoe")  # names that fold alike count as the same
+    assert 'data-gallery-key="zoe-muller-2"' in _page(tmp_path, "muller-zoe-2")  # an explicit id still works
+    assert 'data-gallery-key="ann-roe"' in _page(tmp_path, "roe-ann")
+
+
+def _media(tmp_path, *names):
+    media = tmp_path / "data" / "media"
+    media.mkdir(parents=True)
+    for name in names:
+        (media / name).parent.mkdir(parents=True, exist_ok=True)
+        (media / name).write_bytes(b"\x89PNG")
+    return media
+
+
+def test_a_bio_image_from_media_shows_on_the_person_page_and_is_copied(tmp_path, make_tree):
+    media = _media(tmp_path, "ada.jpg", "sub/old photo.png", "unused.jpg")
+    body = "![Ada at ten](media/ada.jpg) ![Old](media/sub/old%20photo.png)"
+    tree = make_tree([p("a", "Ada", "Roe", birth=Event(date="1900"), death=Event(date="1970"), body=body)])
+    tree.site = {"intro": "![Home](media/ada.jpg)"}
+    out = tmp_path / "out"
+    build_site(tree, out, today=TODAY, media_dir=media)
+    page = (out / "p/a/index.html").read_text(encoding="utf-8")
+    assert '<img src="../../media/ada.jpg" alt="Ada at ten"' in page
+    assert '<img src="../../media/sub/old%20photo.png" alt="Old"' in page
+    assert '<img src="media/ada.jpg" alt="Home"' in (out / "index.html").read_text(encoding="utf-8")
+    panel = json.loads((out / "data/people/a.json").read_text(encoding="utf-8"))["bodyHtml"]
+    assert '<img src="media/ada.jpg"' in panel  # the viewer adds the site root where it shows this
+    assert (out / "media/ada.jpg").is_file() and (out / "media/sub/old photo.png").is_file()
+    assert not (out / "media/unused.jpg").exists()
+
+
+def test_a_hidden_persons_bio_image_is_not_copied(tmp_path, make_tree):
+    media = _media(tmp_path, "secret.jpg")
+    tree = make_tree([p("a", "Ada", "Roe", birth=Event(date="2010"), body="![Kid](media/secret.jpg)")])
+    tree.site = {"privacy": {"living": "hidden"}, "id_salt": "s"}
+    out = tmp_path / "out"
+    build_site(tree, out, today=TODAY, media_dir=media)
+    assert not (out / "media/secret.jpg").exists()
+    assert b"secret.jpg" not in b"".join(read_all(out).values())

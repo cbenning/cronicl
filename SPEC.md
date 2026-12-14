@@ -29,7 +29,8 @@ archive/        original .ged files; material set aside by import
 When one file becomes unwieldy the owner MAY instead keep a folder `family/` of `.yml` files in the same format,
 split however they like. Having both `family.yml` and `family/` is an error. All files are read as one stream, and
 a record's id MUST be unique across them. Only the `.yml` files directly in `family/` are read; a `.yaml` file or a
-subfolder there is not read and is reported, so that a branch is never lost without a word.
+subfolder there is not read and is reported, so that a branch is never lost without a word. A file whose name starts
+with a dot (a macOS `._family.yml` resource fork, an editor's hidden copy) is not read and is not reported.
 
 `family.yml` carries no version marker. The format version is the `schema_version` in `site.yml`: `3` is the only
 value in use.
@@ -159,7 +160,7 @@ Only the key is required. A person with no name is reported, unless they are som
 | Key | Shape | Notes |
 |---|---|---|
 | `events` | list of mappings | what happened to the couple. Any `type` is allowed. `marriage`, `divorce`, `engagement`, `civil-union`, `partnership`, `separation`, `annulment` and `end` have a meaning (below); other types, such as `residence` or `census`, are kept as written. cronicl does not show them on the site yet, and writes them to GEDCOM as `EVEN`. A type that looks like a misspelling of one of the eight (`wedding`, `divorced`, `marraige`) is reported, because it would otherwise silently begin or end nothing |
-| `note` | text | a remark about the couple |
+| `note` | text | a remark about the couple; the site does not publish it (nor an event's `note` in this record) |
 | `x-...` | anything | the owner's own keys |
 
 A couple record is needed only when there is something to say. Two people who share a child are the child's
@@ -181,8 +182,13 @@ The finer points, so that two implementations agree:
   that land on the same day.
 - An event with no date keeps the place where it was written among the others. An undated divorce written before a
   dated marriage therefore reads as "divorced, then married", and the couple has not ended. Put the date in.
-- An engagement and a marriage are two partnerships, not one. A separation followed by a divorce or annulment is one
-  partnership that ended for its final reason.
+- An engagement and a marriage are two partnerships, not one. A separation followed straight away by a divorce or
+  annulment (no other beginning or ending event between them) is one partnership that ended for its final reason,
+  even when an earlier partnership (an engagement) is still open. Any other event between the two makes the divorce
+  end whatever is then open instead.
+- An ending event dated before every beginning event is read as coming first (so the couple has not ended), and a
+  checker reports it as `W-END-BEFORE-START`: it is most likely a mistyped year. Only exact dates count: a beginning
+  or an ending written `ABT`, `BEF`, `AFT`, `BET` or `~`, and an undated beginning, say nothing.
 
 ### 4.6 Events
 
@@ -255,14 +261,14 @@ married to a woman and later to her daughter, can conflict too).
 | `E-DUPLICATE-ID` | error | the same person, or the same couple in either order, twice (also across split files); which one is kept is in section 3 |
 | `E-COUPLE-SELF` | error | a couple key names one person twice |
 | `E-DANGLING-REF` | error | a parent, or either half of a couple key, is not a person in the family |
-| `E-CYCLE` | error | a person is their own ancestor |
+| `E-CYCLE` | error | a person is their own ancestor, through any mix of birth and adoptive parents; reported once for every person in the loop (a person listed as their own parent is a loop of one) |
 | `W-UNKNOWN-KEY` | warning | a key nothing reads, at any level; a suggestion is given when it looks like a misspelling (`birht` for `birth`) |
 | `W-FLOW-COMMA` | warning | an empty key inside `{...}`: probably an unquoted comma |
 | `W-BLANK` | warning | a known key with no value |
 | `W-DUPLICATE-KEY` | warning | the same key twice in one mapping |
 | `W-DATE-UNPARSED` | warning | a date that is not one of the forms in section 5. A `death` of this kind does not count as a death |
 | `W-DATE-SPAN` | warning | a span on `birth`, `death`, or a `marriage` or `divorce` event |
-| `W-END-BEFORE-START` | warning | an end date before its start, or a `BET` range that runs backwards |
+| `W-END-BEFORE-START` | warning | an end date before its start, a `BET` range that runs backwards, or a couple's ending event dated before every one of its beginning events (all of them dated) |
 | `W-BAD-SEX` | warning | `sex` is not one of the four words (in any case) |
 | `W-LIVING-FALSE` | warning | `living:` is not `true`; it is ignored |
 | `W-EVENT-IS-FIELD` | warning | a `birth` or `death` entry in a person's `events` |
@@ -305,8 +311,16 @@ family's `FAMC` first, then the adoptive one with `PEDI adopted`. `ADOP HUSB` or
 `ADOP` event limits `adoptive-parents` to that one parent. Other `PEDI` values (`foster`, `sealing`) are not linked
 (`W-PEDI-UNMAPPED` on import) and are set aside. Individual events and
 attributes (BAPM, CHR, CONF, BURI, CREM, IMMI, EMIG, NATU, RESI, OCCU, EDUC, RELI, NATI, GRAD, RETI, CENS, WILL,
-PROB, ADOP) become `events`; a family's MARR, DIV, ENGA and ANUL become events in the couple's record, of type `marriage`,
-`divorce`, `engagement` and `annulment`. A `SOUR` line becomes `cite` and a `NOTE` becomes `note`. Anything that
+PROB, ADOP) become `events`, and so does an `EVEN` with a `TYPE` (the type as written); a family's MARR, DIV, ENGA and
+ANUL become events in the couple's record, of type `marriage`, `divorce`, `engagement` and `annulment`, and a family
+`EVEN` whose `TYPE` is `civil-union`, `partnership`, `separation` or `end` becomes that event. A `SOUR` line becomes
+`cite` and a `NOTE` becomes `note` (a pointer to a `NOTE` record is replaced by its text). GEDCOM dates convert to the
+forms of §5: a dual year (`1700/01`) is the later year, the `@#DGREGORIAN@` escape is dropped, and an interpreted
+date (`INT 1850 (eighteen fifty)`) gives the date with its words kept in the note; a date in another calendar
+(`@#DJULIAN@`) or one that does not convert is kept as written (`W-DATE-UNPARSED`). Anything that
 cannot be mapped is set aside in `archive/gedcom-extra.yml`, keyed by person id, which nothing reads, and
-`refs.gedcom` keeps the original record id. Export writes GEDCOM 5.5.1 (UTF-8); each distinct `cite` text becomes
-one `SOUR` record.
+`refs.gedcom` keeps the original record id. A second `INDI` or `FAM` record with the same id is skipped
+(`W-GEDCOM-DUPLICATE-XREF`; the first is kept). A family is the first `HUSB` and the first `WIFE`; another `HUSB` or
+`WIFE` line is set aside (`W-GEDCOM-EXTRA-PARTNER`). A person listed as `CHIL` of two families with no `FAMC` is
+linked to the first (`W-CHIL-CONFLICT`). The import refuses a family.yml that already has people or cannot be read.
+Export writes GEDCOM 5.5.1 (UTF-8); each distinct `cite` text becomes one `SOUR` record.

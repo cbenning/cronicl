@@ -16,14 +16,15 @@ from .core.edit import EditError
 from .core.familyedit import plan_mark, plan_rename
 from .core.inplace import InplaceError
 from .core.gaps import find_gaps
-from .core.gedcom import GedcomError, ImportRefused, decode_gedcom, import_nodes, parse_nodes, write_import_family
+from .core.gedcom import GedcomError, ImportRefused, decode_gedcom, import_nodes, import_refusal, parse_nodes, write_import_family
 from .core.generations import LayoutError
 from .core.new import append_text, plan_new_family
+from .core.safewrite import write_files
 from .core.show import describe
 from .core.living import is_living
 from .site.settings import privacy_settings
 from .core.relations import build_relations
-from .site.render import build_site, dumps
+from .site.render import OutputRefused, build_site, clears, dumps
 from .core.schema import FAMILY_SCHEMA
 from .core.search import search_people
 from .core.store import load_tree
@@ -103,8 +104,11 @@ def cmd_init(args) -> int:
         (root / folder).mkdir(parents=True, exist_ok=True)
         (root / folder / ".gitkeep").touch()
     site.write_text(SITE_YML.format(salt=secrets.token_hex(8)), encoding="utf-8")
-    (root / "family.yml").write_text(FAMILY_YML, encoding="utf-8")
-    (root / "family.schema.json").write_text(dumps(FAMILY_SCHEMA), encoding="utf-8")
+    # never replace a family that is already there (for example one written by import-gedcom before init)
+    if not (root / "family.yml").exists() and not (root / "family").exists():
+        (root / "family.yml").write_text(FAMILY_YML, encoding="utf-8")
+    if not (root / "family.schema.json").exists():
+        (root / "family.schema.json").write_text(dumps(FAMILY_SCHEMA), encoding="utf-8")
     gitignore = root / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("out/\n", encoding="utf-8")
@@ -122,7 +126,11 @@ def cmd_check(args) -> int:
 
 def cmd_import(args) -> int:
     source = Path(args.file)
-    data = source.read_bytes()
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        print(f"error: cannot read {source}: {exc.strerror or exc}", file=sys.stderr)
+        return 2
     nodes, parse_issues = parse_nodes(decode_gedcom(data))
     result = import_nodes(nodes)
     for issue in parse_issues + result.issues:
@@ -132,10 +140,16 @@ def cmd_import(args) -> int:
         f"skipped records: {result.skipped or 'none'}"
     )
     if not args.apply:
+        refusal = import_refusal(result, Path(args.dir), data)
+        if refusal:
+            print(f"error: --apply would refuse: {refusal}", file=sys.stderr)
+            return 2
         print("dry run; re-run with --apply (-a) to write files")
         return 0
     summary = write_import_family(result, Path(args.dir), data, source.name)
     print(f"wrote {summary['people']} people; archived source at {summary['archive']}")
+    if summary.get("moved_extra"):
+        print(f"the lines an earlier import set aside no longer match these people; moved to {summary['moved_extra']}")
     return 0
 
 
@@ -172,6 +186,11 @@ def cmd_build(args) -> int:
         if (out / folder).resolve() == data or out.resolve() == data or data in out.resolve().parents:
             print(f"error: --out {out} would overwrite the data folder {root / folder}; choose another folder", file=sys.stderr)
             return 2
+    for path in (root, root / "family.yml", root / "family", root / "site.yml", root / "media", root / "archive"):
+        # also each data file by itself: it may be a link into the output folder
+        if clears(out, path):
+            print(f"error: --out {out} would delete {path}; choose another folder", file=sys.stderr)
+            return 2
     summary = build_site(tree, out, today=today, media_dir=root / "media")
     for note in summary.notes:
         print(f"WARNING {note}")
@@ -194,11 +213,19 @@ def make_server(out: Path, port: int) -> http.server.ThreadingHTTPServer:
 
 
 def cmd_serve(args) -> int:
+    if not 0 <= args.port <= 65535:
+        print(f"error: port {args.port} is out of range (0-65535)", file=sys.stderr)
+        return 2
     code = cmd_build(args)
     if code != 0:
         return code
     out = Path(args.out) if args.out else Path(args.dir) / "out"
-    with make_server(out, args.port) as httpd:
+    try:
+        httpd = make_server(out, args.port)
+    except OSError as exc:
+        print(f"error: cannot serve on port {args.port}: {exc.strerror or exc}", file=sys.stderr)
+        return 2
+    with httpd:
         print(f"serving {out} at http://127.0.0.1:{args.port}/ (Ctrl+C to stop)")
         try:
             httpd.serve_forever()
@@ -218,8 +245,7 @@ def _cmd_edit_family(args) -> int:
     for pid, path, changed, _ in results:
         print(f"{pid} ({path.relative_to(root).as_posix()}): " + (f"{word} {what}" if changed else "unchanged"))
     if args.apply:
-        for path, text in final.items():
-            path.write_bytes(text.encode("utf-8"))
+        write_files(final)
     elif any(changed for _, _, changed, _ in results):
         print("dry run; re-run with --apply (-a) to write these changes")
     return 0
@@ -241,7 +267,11 @@ def cmd_export_gedcom(args) -> int:
         return 2
     privacy = privacy_settings(tree.site)
     extra_file = root / "archive" / "gedcom-extra.yml"
-    extra = {} if args.no_extra or not extra_file.is_file() else read_gedcom_extra(extra_file.read_text(encoding="utf-8"))
+    try:
+        extra = {} if args.no_extra or not extra_file.is_file() else read_gedcom_extra(extra_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"error: cannot read {extra_file}: {getattr(exc, 'strerror', None) or exc}; fix it or use --no-extra", file=sys.stderr)
+        return 2
     text, issues = export_gedcom(
         tree, mode=privacy.living, cutoff=privacy.cutoff_years, places=_place_coords(tree.site), extra=extra,
         include_living=args.include_living,
@@ -255,7 +285,14 @@ def cmd_export_gedcom(args) -> int:
         more = f" ({len(group)} times; the first: {group[0].message})" if len(group) > 1 else f" {group[0].message}"
         print(f"WARNING {code}{more}", file=sys.stderr)
     if out is None:
-        sys.stdout.write(text)
+        # the header says UTF-8, so write UTF-8 bytes with LF, whatever the console's encoding and newline are
+        buffer = getattr(sys.stdout, "buffer", None)
+        if buffer is None:
+            sys.stdout.write(text)
+        else:
+            sys.stdout.flush()
+            buffer.write(text.encode("utf-8"))
+            buffer.flush()
     else:
         try:
             out.write_text(text, encoding="utf-8", newline="\n")
@@ -282,8 +319,7 @@ def cmd_rename(args) -> int:
     if not args.apply:
         print("dry run; re-run with --apply (-a) to write these changes")
         return 0
-    for change in changes:
-        change.path.write_bytes(change.text.encode("utf-8"))
+    write_files({change.path: change.text for change in changes})
     print(f"renamed {args.old} to {args.new}")
     return 0
 
@@ -336,8 +372,9 @@ def cmd_new(args) -> int:
 
 def cmd_search(args) -> int:
     tree, _ = load_tree(Path(args.dir))
+    cutoff = privacy_settings(tree.site).cutoff_years
     try:
-        hits = search_people(tree, " ".join(args.query), today=date.today(), limit=args.limit)
+        hits = search_people(tree, " ".join(args.query), today=date.today(), limit=args.limit, cutoff_years=cutoff)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -356,7 +393,7 @@ def cmd_search(args) -> int:
                 f"{(h.place or '-'):<{place_width}}  parents: {parents}"
             )
         if any(h.living for h in hits):
-            print("* = treated as living by the privacy rules (no death date and born <100 years ago, or undated)")
+            print(f"* = treated as living by the privacy rules (no death date and born <{cutoff} years ago, or undated)")
     return 0 if hits else 1
 
 
@@ -495,6 +532,19 @@ def _bare_data_dir(argv: list[str]) -> str | None:
     return folder or os.environ.get("CRONICL_DIR") or "."
 
 
+def run_command(func, args) -> int:
+    """Run a `cmd_*` function; an error the user can act on is reported on stderr and becomes exit status 2."""
+    try:
+        return func(args)
+    except (GedcomError, ImportRefused, LayoutError, EditError, InplaceError, OutputRefused) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:  # a file or folder named on the command line cannot be read or written
+        where = f"{exc.filename}: " if exc.filename else ""
+        print(f"error: {where}{exc.strerror or exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else argv
     folder = _bare_data_dir(raw)
@@ -505,11 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     args.dir = getattr(args, "dir", None) or os.environ.get("CRONICL_DIR") or "."
-    try:
-        return args.func(args)
-    except (GedcomError, ImportRefused, LayoutError, EditError, InplaceError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+    return run_command(args.func, args)
 
 
 if __name__ == "__main__":

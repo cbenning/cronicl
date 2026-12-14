@@ -1,6 +1,6 @@
 import pytest
 
-from cronicl.core.dates import from_gedcom, to_gedcom
+from cronicl.core.dates import from_gedcom, gedcom_date_phrase, to_gedcom
 
 
 @pytest.mark.parametrize(
@@ -38,3 +38,30 @@ def test_unreadable_dates_become_a_date_phrase(text):
 
 def test_the_legacy_approximate_form_is_about():
     assert to_gedcom("~1850") == "ABT 1850"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("12 FEB 1700/01", "1701-02-12"),
+        ("FEB 1699/00", "1700-02"),
+        ("ABT 1700/01", "ABT 1701"),
+        ("BET 1700/01 AND 1705", "BET 1701 AND 1705"),
+        ("@#DGREGORIAN@ 1 JAN 1900", "1900-01-01"),
+        ("BET @#DGREGORIAN@ 1900 AND @#DGREGORIAN@ 1910", "BET 1900 AND 1910"),
+        ("INT 12 FEB 1850 (the twelfth)", "1850-02-12"),
+        ("int 1850", "1850"),
+    ],
+)
+def test_dual_gregorian_and_interpreted_dates_convert(text, expected):
+    assert from_gedcom(text) == (expected, True)
+
+
+@pytest.mark.parametrize("text", ["@#DJULIAN@ 12 FEB 1700", "@#DHEBREW@ 1 TSH 5700", "BET @#DJULIAN@ 1700 AND 1710"])
+def test_other_calendars_are_kept_as_written(text):
+    assert from_gedcom(text) == (text, False)
+
+
+def test_the_phrase_of_an_interpreted_date():
+    assert gedcom_date_phrase("INT 1850 (Eighteen Fifty)") == "Eighteen Fifty"
+    assert gedcom_date_phrase("1850") is None and gedcom_date_phrase("(phrase)") is None

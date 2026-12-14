@@ -53,7 +53,10 @@ def site_issues(site: dict, people: dict) -> list[Issue]:
                 out.append(Issue("W-PRIVACY-CUTOFF", f"privacy.cutoff_years {block['cutoff_years']!r} is not a whole number of at least 1; 100 is used", path))
     settings = privacy_settings(site)
     if settings.living != "full" and not settings.salt and "privacy" in site and isinstance(site["privacy"], dict) and not _is_collection(site["privacy"].get("id_salt")):
-        out.append(Issue("W-PRIVACY-NO-SALT", "privacy.id_salt is empty: anonymised ids of living people can be guessed from their real ids", path))
+        if settings.living == "placeholder":  # the anonymised ids are published, and real ids are names, so they can be tested offline
+            out.append(Issue("E-PRIVACY-NO-SALT", "privacy.id_salt is empty: anonymised ids of living people can be guessed from their real ids; set it to some random text", path))
+        else:
+            out.append(Issue("W-PRIVACY-NO-SALT", "privacy.id_salt is empty: hidden does not use it, but placeholder would publish guessable ids", path))
     return out
 
 
