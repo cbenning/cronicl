@@ -1,7 +1,7 @@
 import pytest
 
 from cronicl.checks import check_all as check_tree
-from cronicl.site.galleries import DEFAULT_LABEL, GalleryType, gallery_config, gallery_issues
+from cronicl.site.galleries import DEFAULT_LABEL, GalleryType, gallery_config, gallery_issues, namesakes
 
 
 def codes(issues):
@@ -126,3 +126,26 @@ def test_portraits_accepts_text_booleans(value, expected):
     gallery = {**GOOD, "portraits": value}
     assert issues_for(gallery) == []
     assert gallery_config({"gallery": gallery})["portraits"] is expected
+
+
+def test_namesakes_without_refs_gallery_are_warned(make_tree):
+    tree = make_tree([
+        {"id": "a", "given": "John", "surname": "Smith"},
+        {"id": "b", "given": "John", "surname": "SMITH"},
+        {"id": "c", "given": "Zoë", "surname": "Müller", "gallery_id": "zoe"},
+        {"id": "d", "given": "Zoe", "surname": "Muller"},
+        {"id": "e", "given": "Ann", "surname": "Roe"},
+    ])
+    found = sorted(i.message for i in gallery_issues({"gallery": GOOD}, tree.people) if i.code == "W-GALLERY-NAMESAKE")
+    assert len(found) == 3 and found[0].startswith("a:") and found[1].startswith("b:") and found[2].startswith("d:")
+    assert all("refs.gallery" in m for m in found)
+    assert not [i for i in gallery_issues({}, tree.people) if i.code == "W-GALLERY-NAMESAKE"]  # no gallery, no photos
+
+
+def test_a_suffix_or_title_does_not_hide_a_namesake(make_tree):
+    tree = make_tree([
+        {"id": "a", "given": "John", "surname": "Smith"},
+        {"id": "b", "given": "John", "surname": "Smith", "suffix": "Jr."},
+        {"id": "c", "given": "John", "surname": "Smith", "prefix": "Dr."},
+    ])
+    assert namesakes(tree.people) == {"a": ["b", "c"], "b": ["a", "c"], "c": ["a", "b"]}

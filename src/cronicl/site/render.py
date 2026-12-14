@@ -10,16 +10,16 @@ from pathlib import Path
 from urllib.parse import quote
 
 import jinja2
-from markdown_it import MarkdownIt
 
 from ..core.dates import age_between, date_year, format_date, format_years, parse_date
 from .facts import fact_label
 from .focus import focus_people, focus_tree, hidden_counts
-from .galleries import gallery_config
+from .galleries import gallery_config, namesakes
 from .home import home_person
 from .kin import build_kin
 from .layout import compute_layout
 from .lineage import ancestor_outline, count_people, descendant_outline
+from .markdown import images_in, render_markdown
 from .links import page_links
 from ..core.media import ALLOWED, resolve
 from ..core.model import Event, Tree
@@ -35,7 +35,6 @@ from .sources import annotate, source_index
 from .timeline import build_timeline, event_text
 
 _PACKAGE = Path(__file__).parent
-_markdown = MarkdownIt("commonmark", {"html": False})
 
 
 @dataclass
@@ -123,11 +122,8 @@ def partnership_text(type_, start, end, end_reason, place) -> str:
 
 
 def _partnership(entry) -> dict:
-    return {
-        "type": entry.type, "start": entry.start, "end": entry.end, "end_reason": entry.end_reason,
-        "place": entry.place, "note": entry.note,
-        "text": partnership_text(entry.type, entry.start, entry.end, entry.end_reason, entry.place),
-    }
+    """Only the line a page shows: a field no page shows (such as the couple's note) would be public without the owner seeing it."""
+    return {"text": partnership_text(entry.type, entry.start, entry.end, entry.end_reason, entry.place)}
 
 
 def _event_origin(tree: Tree, source: dict) -> tuple[str | None, list[str]]:
@@ -227,7 +223,7 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
         "summary": "",
         "birth": _event(person.birth),
         "death": _event(person.death),
-        "bodyHtml": _markdown.render(person.body) if person.body.strip() else "",
+        "bodyHtml": render_markdown(person.body),
         "initials": person.initials,
         "aka": [n for n in [person.nickname, *person.also] if n],
         "image": None,
@@ -246,14 +242,17 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
     return payload
 
 
-def _gallery_person(tree: Tree, pid: str, name: str, gallery: dict | None, has_image: bool) -> dict | None:
+def _gallery_person(tree: Tree, pid: str, name: str, gallery: dict | None, has_image: bool, *, shared: dict) -> dict | None:
     """What the browser needs to find this person in the gallery; None when the page must carry no gallery block.
 
     Only people who exist in the original tree and have a name qualify, so a redacted living person never does.
     A name with letters that cannot be folded to ASCII has no derived key (it could match the wrong person); it needs gallery_id.
+    So does a name `shared` with anyone else in the original tree (see `namesakes`): it could find a living namesake's photos.
     """
     original = tree.people.get(pid)
     if gallery is None or original is None or not (original.given or original.surname):
+        return None
+    if not original.gallery_id and pid in shared:
         return None
     key = original.gallery_id or (fold_slug(name) if folds_cleanly(name) else "")
     if not key:
@@ -370,6 +369,21 @@ def _portraits(visible: Tree, out_dir: Path, media_dir: Path | None) -> dict[str
     return images
 
 
+def _copyimages_in(visible: Tree, intro: str, out_dir: Path, media_dir: Path | None) -> None:
+    """Copy each file in media/ that a visible person's bio, or the intro, shows. A hidden person's text is not read."""
+    if media_dir is None:
+        return
+    wanted = images_in(intro)
+    for person in visible.people.values():
+        wanted |= images_in(person.body)
+    for rel in sorted(wanted):
+        source = resolve(media_dir, rel)
+        target = out_dir / "media" / rel
+        if source is not None and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+
 def _home_context(visible: Tree, site: dict, payloads: dict, timeline: dict, relations: Relations, home: str) -> dict:
     """Everything the home page prints, derived from the redacted tree."""
     names = {pid: person.display_name for pid, person in visible.people.items()}
@@ -388,7 +402,7 @@ def _home_context(visible: Tree, site: dict, payloads: dict, timeline: dict, rel
         key=lambda item: (item["md"], item["year"], item["id"]),
     )
     return {
-        "intro_html": _markdown.render(intro) if intro else "",
+        "intro_html": render_markdown(intro),
         "home_ref": _ref(visible, home) if home else None,
         "stats": site_stats(visible, relations, timeline),
         "on_this_day": on_this_day,
@@ -428,6 +442,7 @@ def build_site(
     timeline = build_timeline(visible, relations, living)
     payloads = {pid: person_payload(visible, pid, relations, timeline) for pid in sorted(visible.people)}
     images = _portraits(visible, out_dir, media_dir)
+    _copyimages_in(visible, site_text(tree.site, "intro"), out_dir, media_dir)
     for pid, payload in payloads.items():
         payload["image"] = images.get(pid)
     index = sorted(
@@ -446,6 +461,7 @@ def build_site(
         written += 1
 
     gallery = gallery_config(tree.site)
+    shared_names = namesakes(tree.people) if gallery else {}
     env = _env()
     env.globals["gallery"] = gallery
     env.globals["noindex"] = noindex_on(tree.site)
@@ -535,7 +551,8 @@ def build_site(
                     if pid in tree.people
                     else []
                 ),
-                gallery_person=_gallery_person(tree, pid, payload["name"], gallery, bool(payload["image"])),
+                bio_html=render_markdown(visible.people[pid].body if pid in visible.people else "", root="../../"),
+                gallery_person=_gallery_person(tree, pid, payload["name"], gallery, bool(payload["image"]), shared=shared_names),
                 v=versions, home=home, root="../../"
             ),
         )

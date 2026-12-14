@@ -159,7 +159,7 @@ Only the key is required. A person with no name is reported, unless they are som
 | Key | Shape | Notes |
 |---|---|---|
 | `events` | list of mappings | what happened to the couple. Any `type` is allowed. `marriage`, `divorce`, `engagement`, `civil-union`, `partnership`, `separation`, `annulment` and `end` have a meaning (below); other types, such as `residence` or `census`, are kept as written. cronicl does not show them on the site yet, and writes them to GEDCOM as `EVEN`. A type that looks like a misspelling of one of the eight (`wedding`, `divorced`, `marraige`) is reported, because it would otherwise silently begin or end nothing |
-| `note` | text | a remark about the couple |
+| `note` | text | a remark about the couple; the site does not publish it (nor an event's `note` in this record) |
 | `x-...` | anything | the owner's own keys |
 
 A couple record is needed only when there is something to say. Two people who share a child are the child's
