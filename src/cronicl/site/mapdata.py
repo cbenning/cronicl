@@ -10,7 +10,10 @@ import re
 from urllib.parse import urlsplit
 
 from ..core.issues import Issue
+from ..core.model import Tree
+from ..core.relations import build_relations
 from ..core.textvalues import is_extension
+from .places import norm_place, used_places
 
 DEFAULT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 DEFAULT_ATTRIBUTION = "© OpenStreetMap contributors"
@@ -19,11 +22,6 @@ MAP_KEYS = ("type", "tiles", "attribution", "label")
 MAP_TYPES = ("osm",)
 MAX_TEXT = 200
 _PLACEHOLDERS = re.compile(r"\{[^{}]*\}")
-
-
-def norm_place(text) -> str:
-    """The key a place is looked up by: case-folded, whitespace collapsed."""
-    return " ".join(str(text).split()).casefold()
 
 
 def _coords(value) -> tuple[float, float] | None:
@@ -82,17 +80,6 @@ def map_settings(site: dict) -> dict | None:
     }
 
 
-def _used_places(people: dict) -> set[str]:
-    used: set[str] = set()
-    for person in people.values():
-        for event in (person.birth, person.death):
-            if event and event.place:
-                used.add(norm_place(event.place))
-        used.update(norm_place(e.place) for e in person.events if e.place)
-        used.update(norm_place(p.place) for p in person.partnerships if p.place)
-    return used
-
-
 def map_issues(site: dict, people: dict) -> list[Issue]:
     out: list[Issue] = []
     site = site or {}
@@ -107,7 +94,8 @@ def map_issues(site: dict, people: dict) -> list[Issue]:
                     out.append(
                         Issue("W-PLACE-COORDS", f"places entry {str(name)!r} must be text: [latitude, longitude] (-90..90, -180..180); it is ignored", "site.yml")
                     )
-            used = _used_places(people)
+            tree = Tree(people=dict(people))
+            used = used_places(tree, build_relations(tree))
             for name in table:
                 if isinstance(name, str) and norm_place(name) in usable and norm_place(name) not in used:
                     out.append(Issue("W-PLACE-UNKNOWN", f"places entry {name!r} matches no place in family.yml", "site.yml"))

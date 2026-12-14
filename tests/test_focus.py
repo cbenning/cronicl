@@ -137,3 +137,45 @@ def test_hidden_counts_say_how_many_relatives_a_focused_tree_leaves_out(make_tre
     keep = focus_people(tree, rel, "me")
     assert keep == {"g", "p", "me"}
     assert hidden_counts(rel, keep) == {"g": 1, "p": 1}  # g's child u; p's sibling u
+
+
+def ladder(generations):
+    """Two people per generation, both children of the previous two: everyone is everyone's ancestor or descendant."""
+    out = [person("a0"), person("b0")]
+    for g in range(1, generations):
+        out += [person(f"a{g}", parents=[f"a{g - 1}", f"b{g - 1}"]), person(f"b{g}", parents=[f"a{g - 1}", f"b{g - 1}"])]
+    return out
+
+
+def test_focus_reaches_only_a_few_generations_up_and_down(make_tree):
+    from cronicl.site.focus import FOCUS_GENERATIONS
+
+    tree = make_tree(ladder(40))
+    rel = build_relations(tree)
+    keep = focus_people(tree, rel, "a20")
+    generations = sorted({int(pid[1:]) for pid in keep})
+    assert generations == list(range(20 - FOCUS_GENERATIONS, 20 + FOCUS_GENERATIONS + 1))
+    hidden = hidden_counts(rel, keep)
+    assert hidden[f"a{20 - FOCUS_GENERATIONS}"] and hidden[f"a{20 + FOCUS_GENERATIONS}"]  # the cut edges show +N
+
+
+def test_focus_stops_before_a_generation_that_would_pass_the_size_limit(make_tree):
+    from cronicl.site.focus import MAX_FOCUS_PEOPLE
+
+    wide = [person("root")] + [person(f"k{i}", parents=["root"]) for i in range(30)]
+    wide += [person(f"g{i}-{j}", parents=[f"k{i}"]) for i in range(30) for j in range(10)]  # 300 grandchildren
+    tree = make_tree(wide)
+    keep = focus_people(tree, build_relations(tree), "root")
+    assert len(keep) <= MAX_FOCUS_PEOPLE and keep == {"root"} | {f"k{i}" for i in range(30)}
+    many_kids = make_tree([person("big")] + [person(f"c{i}", parents=["big"]) for i in range(MAX_FOCUS_PEOPLE + 5)])
+    assert len(focus_people(many_kids, build_relations(many_kids), "big")) == MAX_FOCUS_PEOPLE + 6  # parents and children always show
+
+
+def test_site_output_grows_linearly_under_pedigree_collapse(tmp_path, make_tree):
+    def build(n):
+        out = tmp_path / str(n)
+        build_site(make_tree(ladder(n // 2)), out, today=TODAY)
+        return sum(f.stat().st_size for f in out.rglob("*") if f.is_file())
+
+    small, large = build(200), build(400)
+    assert large < 2.5 * small  # quadratic growth would be about 4x

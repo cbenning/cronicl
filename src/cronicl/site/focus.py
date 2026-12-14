@@ -6,35 +6,56 @@ from ..core.model import Tree
 from ..core.relations import Relations
 
 
-def focus_people(tree: Tree, relations: Relations, pid: str) -> set[str]:
+# A focus layout is written for every person, so its size is what keeps the whole build linear in the number of
+# people: without a bound, a tree with pedigree collapse puts nearly everyone in every focused tree. The people left
+# out are still counted in `hidden`, so the viewer shows +N on the edge and a double-click refocuses there.
+FOCUS_GENERATIONS = 5  # how far a focused tree reaches up and down
+MAX_FOCUS_PEOPLE = 150  # a further generation is left out when it would take the tree past this many people
+
+
+def _spouses(relations: Relations, members: set[str]) -> set[str]:
+    out: set[str] = set()
+    for member in members:
+        for cid in relations.couples_of.get(member, []):
+            out.update(relations.couples[cid].partners)
+    return out
+
+
+def focus_people(
+    tree: Tree, relations: Relations, pid: str, generations: int = FOCUS_GENERATIONS, limit: int = MAX_FOCUS_PEOPLE
+) -> set[str]:
     """The person, everyone above them, everyone below them, and the spouses of the person and their descendants.
 
-    Siblings, aunts, uncles, cousins and step-relations are deliberately left out.
+    Siblings, aunts, uncles, cousins and step-relations are deliberately left out. The tree reaches at most
+    `generations` up and down, and stops in either direction before a generation that would take it past `limit`
+    people; parents, children and partners are always kept.
     """
+    keep = {pid} | _spouses(relations, {pid})
     ancestors: set[str] = set()
-    stack = list(relations.parents.get(pid, []))
-    while stack:
-        current = stack.pop()
-        if current in ancestors or current == pid:
-            continue
-        ancestors.add(current)
-        stack.extend(relations.parents.get(current, []))
-
     descendants: set[str] = set()
-    stack = [pid]
-    while stack:
-        current = stack.pop()
-        for cid in relations.couples_of.get(current, []):
-            for child in relations.kids.get(cid, []):
-                if child not in descendants and child != pid:
-                    descendants.add(child)
-                    stack.append(child)
-
-    spouses: set[str] = set()
-    for member in {pid} | descendants:
-        for cid in relations.couples_of.get(member, []):
-            spouses.update(relations.couples[cid].partners)
-    return ancestors | descendants | spouses | {pid}
+    up, down = {pid}, {pid}
+    for level in range(1, generations + 1):
+        if up:
+            parents = {p for current in up for p in relations.parents.get(current, [])} - ancestors - {pid}
+            if level > 1 and len(keep | parents) > limit:
+                parents = set()
+            ancestors |= parents
+            keep |= parents
+            up = parents
+        if down:
+            kids = {
+                child
+                for current in down
+                for cid in relations.couples_of.get(current, [])
+                for child in relations.kids.get(cid, [])
+            } - descendants - {pid}
+            added = kids | _spouses(relations, kids)
+            if level > 1 and len(keep | added) > limit:
+                kids, added = set(), set()
+            descendants |= kids
+            keep |= added
+            down = kids
+    return keep
 
 
 def hidden_counts(relations: Relations, keep: set[str]) -> dict[str, int]:
