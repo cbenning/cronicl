@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import os
-import secrets
-import shutil
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from ..core.safewrite import write_files
 from ..core.yamltext import load_text
 from .model import Family, read_disk
 
@@ -25,14 +23,6 @@ class DiskChanged(Exception):
 
 class Unreadable(Exception):
     """The edited text cannot be read as a family file; nothing was written."""
-
-
-class PartialWrite(OSError):
-    """Some files were written before one could not be. The written ones are no longer pending; the rest stay staged."""
-
-    def __init__(self, written: list[str], failed: list[str], cause: BaseException) -> None:
-        super().__init__(f"wrote {', '.join(written)}; could not write {', '.join(failed)}: {cause}")
-        self.written, self.failed, self.cause = written, failed, cause
 
 
 class ReloadFailed(Exception):
@@ -53,53 +43,6 @@ def _stamp(path: Path) -> str | None:
     """The sha256 of a file's bytes, or None when it is not a file. Only the content counts, so a plain `touch` (a sync
     tool, a checkout) does not make a file look changed."""
     return _hash(path.read_bytes()) if path.is_file() else None
-
-
-def _unlink(path: str) -> None:
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-
-
-def _write_temp(target: Path, data: bytes) -> str:
-    """Write `data` to a new temp file beside `target` and return its path. The temp file gets `target`'s mode, or for a
-    new file 0o666 less the umask (as any new file would), not the 0600 of mkstemp."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    exists = target.exists()
-    while True:
-        temp = str(target.parent / f".{target.name}.{secrets.token_hex(4)}")
-        try:
-            # an existing file's content may be private, so its temp starts at 0600 until its own mode is copied over
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600 if exists else 0o666)
-            break
-        except FileExistsError:
-            continue
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if exists:
-            shutil.copymode(target, temp)
-    except BaseException:
-        _unlink(temp)
-        raise
-    return temp
-
-
-def _sync_folder(folder: Path) -> None:
-    """Make a rename in `folder` survive a crash. Some systems cannot open or fsync a folder; that is not an error."""
-    try:
-        fd = os.open(folder, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
 
 
 class Session:
@@ -163,10 +106,10 @@ class Session:
 
     # ---- writing --------------------------------------------------------------------------------------------------
     def commit(self) -> None:
-        """Write every changed file; refuse (writing nothing) if any file changed on disk, is read-only, or the result is
-        unreadable. Every temp file is written before any file is replaced, so a failure while preparing writes nothing.
-        If a replace still fails midway, PartialWrite names the files that were written; those are no longer pending.
-        If everything was written but reading it back fails, ReloadFailed is raised instead."""
+        """Write every changed file through `write_files`: refuse (writing nothing) if any file changed on disk, is
+        read-only, or the result is unreadable. If a replace fails midway, `PartialWrite` names the files written; those
+        (and any file that reached the disk before an interrupt) are no longer pending. If everything was written but
+        reading it back fails, ReloadFailed is raised instead."""
         names = self.changed_names()
         if any(i.code == "E-BAD-FAMILY" for i in self.family.issues):
             raise Unreadable("the edited text cannot be read as a family file")
@@ -180,45 +123,28 @@ class Session:
                 stale.append(name)
         if stale:
             raise DiskChanged(stale)
-        targets = [Path(os.path.realpath(self.data_dir / name)) for name in names]  # a symlinked file is written through
-        for name, target in zip(names, targets):
-            if target.exists() and not os.access(target, os.W_OK):
-                raise PermissionError(f"{name} is read-only")
         data = {name: self.staged[name].encode("utf-8") for name in names}
-        temps: list[str] = []
         try:
-            for name, target in zip(names, targets):
-                temps.append(_write_temp(target, data[name]))
+            write_files({self.data_dir / name: data[name] for name in names})
         except BaseException:
-            for temp in temps:
-                _unlink(temp)
-            raise
-        written: list[str] = []
-        try:
-            for name, target, temp in zip(names, targets, temps):
-                os.replace(temp, target)
-                written.append(name)
-                _sync_folder(target.parent)
-        except BaseException as exc:
-            for temp in temps[len(written):]:
-                _unlink(temp)
-            if not written:
-                raise
-            for name in written:
-                self._mark_written(name, data[name])
-            if self.on_change:
+            if self._settle(data) and self.on_change:
                 self.on_change()
-            if isinstance(exc, Exception):
-                raise PartialWrite(written, names[len(written):], exc) from exc
             raise
-        for name in names:
-            self._mark_written(name, data[name])
+        self._settle(data)
         try:
             self.reload()
         except (OSError, UnicodeDecodeError) as exc:
             if self.on_change:
                 self.on_change()
             raise ReloadFailed(f"the changes were written, but reading the files back failed: {exc}") from exc
+
+    def _settle(self, data: dict[str, bytes]) -> bool:
+        """Mark every file that now holds the staged bytes as written: no longer pending, and not changed on disk on a
+        retry. Returns whether there was one."""
+        settled = [name for name, blob in data.items() if _stamp(self.data_dir / name) == _hash(blob)]
+        for name in settled:
+            self._mark_written(name, data[name])
+        return bool(settled)
 
     def _mark_written(self, name: str, data: bytes) -> None:
         """`name` now holds `data` on disk: it is no longer pending, and must not look changed on disk on a retry."""

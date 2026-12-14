@@ -8,7 +8,9 @@ from textual.containers import VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Footer, Label, Static
 
-from ..session import DiskChanged, PartialWrite, ReloadFailed, Session, Unreadable
+from ...core.edit import EditError
+from ...core.safewrite import PartialWrite
+from ..session import DiskChanged, ReloadFailed, Session, Unreadable
 
 
 def diff_text(session: Session) -> Text:
@@ -63,13 +65,16 @@ class DiffScreen(Screen[str]):
         except PartialWrite as exc:
             self.query_one("#diff-text", Static).update(diff_text(self.session))  # the written files are no longer pending
             self.query_one("#diff-message", Label).update(
-                f"[b red]Wrote {', '.join(exc.written)}, but could not write {', '.join(exc.failed)}: {exc.cause}.[/] The rest is still staged. Esc keeps editing."
+                f"[b red]Wrote {self._names(exc.written)}, but could not write {self._names(exc.failed)}: {exc.cause.strerror or exc.cause}.[/] The rest is still staged. Esc keeps editing."
             )
             return
-        except (OSError, UnicodeDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, EditError) as exc:
             self.query_one("#diff-message", Label).update(f"[b red]Could not write: {exc}.[/] Nothing was written; your changes are still staged. Esc keeps editing.")
             return
         self.dismiss("written")
+
+    def _names(self, paths) -> str:
+        return ", ".join(p.relative_to(self.session.data_dir).as_posix() for p in paths)
 
     def action_back(self) -> None:
         self.dismiss("back")

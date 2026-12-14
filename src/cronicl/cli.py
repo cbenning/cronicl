@@ -19,6 +19,7 @@ from .core.gaps import find_gaps
 from .core.gedcom import GedcomError, ImportRefused, decode_gedcom, import_nodes, import_refusal, parse_nodes, write_import_family
 from .core.generations import LayoutError
 from .core.new import append_text, plan_new_family
+from .core.safewrite import write_files
 from .core.show import describe
 from .core.living import is_living
 from .site.settings import privacy_settings
@@ -244,8 +245,7 @@ def _cmd_edit_family(args) -> int:
     for pid, path, changed, _ in results:
         print(f"{pid} ({path.relative_to(root).as_posix()}): " + (f"{word} {what}" if changed else "unchanged"))
     if args.apply:
-        for path, text in final.items():
-            path.write_bytes(text.encode("utf-8"))
+        write_files(final)
     elif any(changed for _, _, changed, _ in results):
         print("dry run; re-run with --apply (-a) to write these changes")
     return 0
@@ -319,8 +319,7 @@ def cmd_rename(args) -> int:
     if not args.apply:
         print("dry run; re-run with --apply (-a) to write these changes")
         return 0
-    for change in changes:
-        change.path.write_bytes(change.text.encode("utf-8"))
+    write_files({change.path: change.text for change in changes})
     print(f"renamed {args.old} to {args.new}")
     return 0
 
@@ -533,6 +532,19 @@ def _bare_data_dir(argv: list[str]) -> str | None:
     return folder or os.environ.get("CRONICL_DIR") or "."
 
 
+def run_command(func, args) -> int:
+    """Run a `cmd_*` function; an error the user can act on is reported on stderr and becomes exit status 2."""
+    try:
+        return func(args)
+    except (GedcomError, ImportRefused, LayoutError, EditError, InplaceError, OutputRefused) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:  # a file or folder named on the command line cannot be read or written
+        where = f"{exc.filename}: " if exc.filename else ""
+        print(f"error: {where}{exc.strerror or exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else argv
     folder = _bare_data_dir(raw)
@@ -543,15 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     args.dir = getattr(args, "dir", None) or os.environ.get("CRONICL_DIR") or "."
-    try:
-        return args.func(args)
-    except (GedcomError, ImportRefused, LayoutError, EditError, InplaceError, OutputRefused) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-    except OSError as exc:  # a file or folder named on the command line cannot be read or written
-        where = f"{exc.filename}: " if exc.filename else ""
-        print(f"error: {where}{exc.strerror or exc}", file=sys.stderr)
-        return 2
+    return run_command(args.func, args)
 
 
 if __name__ == "__main__":

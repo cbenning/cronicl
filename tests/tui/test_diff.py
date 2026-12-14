@@ -104,7 +104,7 @@ def test_a_write_failure_shows_a_message_and_keeps_the_staged_change(tmp_path, m
 
     async def script(pilot, app):
         stage_change(app)
-        monkeypatch.setattr("cronicl.tui.session.os.replace", lambda *a, **k: (_ for _ in ()).throw(PermissionError("read-only")))
+        monkeypatch.setattr("cronicl.core.safewrite.os.replace", lambda *a, **k: (_ for _ in ()).throw(PermissionError("read-only")))
         app.review_changes(lambda r: None)
         await pilot.pause()
         await pilot.press("y")
@@ -131,7 +131,7 @@ def test_a_write_that_fails_midway_says_what_was_written_and_drops_it_from_the_d
     async def script(pilot, app):
         for name, key in (("family/one.yml", "a"), ("family/two.yml", "b")):
             app.session.stage(name, set_value(app.session.staged[name], (key, "sex"), "male"))
-        monkeypatch.setattr("cronicl.tui.session.os.replace", flaky)
+        monkeypatch.setattr("cronicl.core.safewrite.os.replace", flaky)
         app.review_changes(lambda r: None)
         await pilot.pause()
         await pilot.press("y")

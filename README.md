@@ -106,7 +106,11 @@ as before.
 Every command that works on a cronicl folder takes `--dir DIR` (`-C DIR`), before or after the subcommand.
 If it is omitted, `$CRONICL_DIR` is used, and failing that the current directory. Every command that writes
 files previews by default and needs `--apply` (`-a`). Writers change only the lines they must: comments, blank
-lines and the order of records stay as you left them.
+lines and the order of records stay as you left them. Every result is read back before it is written, and a
+command that changes several files checks and prepares all of them before replacing any, so a read-only file or a
+full disk stops it with nothing written. Each file is replaced as a whole (a crash leaves the old file or the new one,
+never half of one); its mode is kept, but its owner, ACLs and hard links are not, and a single file mounted into a
+container cannot be replaced. If a replace fails after another has happened, the error names the files already written.
 
 | Command | What it does |
 |---|---|

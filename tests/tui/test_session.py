@@ -5,7 +5,9 @@ import pytest
 
 from conftest import FAMILY, SITE, folder
 from cronicl.core.recordedit import set_value
-from cronicl.tui.session import DiskChanged, PartialWrite, ReloadFailed, Session, Unreadable
+from cronicl.core.edit import EditError
+from cronicl.core.safewrite import PartialWrite
+from cronicl.tui.session import DiskChanged, ReloadFailed, Session, Unreadable
 
 
 def session_for(tmp_path, family=FAMILY, **kw):
@@ -63,8 +65,8 @@ def test_commit_is_atomic_when_the_replace_fails(tmp_path, monkeypatch):
     def boom(*args, **kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr("cronicl.tui.session.os.replace", boom)
-    with pytest.raises(OSError):
+    monkeypatch.setattr("cronicl.core.safewrite.os.replace", boom)
+    with pytest.raises(EditError, match="nothing was written"):
         session.commit()
     assert (tmp_path / "family.yml").read_text(encoding="utf-8") == FAMILY
     assert sorted(p.name for p in tmp_path.iterdir()) == ["family.yml", "site.yml"]  # no temp file left behind
@@ -165,10 +167,10 @@ def test_a_partial_multi_file_write_does_not_make_the_written_file_look_stale(tm
             raise PermissionError("read-only")
         return real(src, dst)
 
-    monkeypatch.setattr("cronicl.tui.session.os.replace", flaky)
+    monkeypatch.setattr("cronicl.core.safewrite.os.replace", flaky)
     with pytest.raises(PartialWrite):
         session.commit()
-    monkeypatch.setattr("cronicl.tui.session.os.replace", real)
+    monkeypatch.setattr("cronicl.core.safewrite.os.replace", real)
     session.commit()  # the retry writes only the second file and does not call the first one changed on disk
     assert "sex: male" in (tmp_path / "family" / "two.yml").read_text(encoding="utf-8")
 
@@ -188,7 +190,7 @@ def two_files(tmp_path):
 def test_a_read_only_file_stops_the_whole_commit_before_anything_is_written(tmp_path):
     session = two_files(tmp_path)
     os.chmod(tmp_path / "family" / "two.yml", 0o444)
-    with pytest.raises(PermissionError):
+    with pytest.raises(EditError, match="read-only"):
         session.commit()
     assert (tmp_path / "family" / "one.yml").read_text(encoding="utf-8") == "a: {name: {given: A}}\n"
     assert sorted(p.name for p in (tmp_path / "family").iterdir()) == ["one.yml", "two.yml"]
@@ -204,7 +206,7 @@ def test_every_temp_file_is_written_before_any_file_is_replaced(tmp_path, monkey
         seen.append(sorted(p.name for p in Path(dst).parent.iterdir() if p.name.startswith(".")))
         return real(src, dst)
 
-    monkeypatch.setattr("cronicl.tui.session.os.replace", watch)
+    monkeypatch.setattr("cronicl.core.safewrite.os.replace", watch)
     session.commit()
     assert len(seen[0]) == 2  # both temp files exist when the first replace runs
 
@@ -220,11 +222,11 @@ def test_a_replace_that_fails_midway_says_which_files_were_written(tmp_path, mon
             raise PermissionError("read-only")
         return real(src, dst)
 
-    monkeypatch.setattr("cronicl.tui.session.os.replace", flaky)
+    monkeypatch.setattr("cronicl.core.safewrite.os.replace", flaky)
     with pytest.raises(PartialWrite) as err:
         session.commit()
-    assert err.value.written == ["family/one.yml"] and err.value.failed == ["family/two.yml"]
-    assert "family/one.yml" in str(err.value) and "family/two.yml" in str(err.value)
+    assert err.value.written == [tmp_path / "family" / "one.yml"] and err.value.failed == [tmp_path / "family" / "two.yml"]
+    assert "one.yml" in str(err.value) and "two.yml" in str(err.value)
     assert session.changed_names() == ["family/two.yml"]  # the written file is no longer pending
     assert "sex: male" in (tmp_path / "family" / "one.yml").read_text(encoding="utf-8")
     assert sorted(p.name for p in (tmp_path / "family").iterdir()) == ["one.yml", "two.yml"]  # no temp file left behind
@@ -297,7 +299,7 @@ def test_an_interrupt_between_replaces_removes_every_temp_file_and_keeps_the_wri
             raise KeyboardInterrupt
         real(src, dst)
 
-    monkeypatch.setattr("cronicl.tui.session.os.replace", interrupted)
+    monkeypatch.setattr("cronicl.core.safewrite.os.replace", interrupted)
     with pytest.raises(KeyboardInterrupt):
         session.commit()
     assert sorted(p.name for p in (tmp_path / "family").iterdir()) == ["one.yml", "two.yml"]
