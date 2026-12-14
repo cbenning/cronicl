@@ -90,10 +90,12 @@ edit by hand, and the TUI changes only the lines it has to.
 - **Fix warnings**: `F2` (or `w` on a person) lists everything `cronicl check` reports; Enter jumps to the line, `f`
   proposes the fix. A `death: no` is never turned into a death without asking: the default answer is "they are alive".
 - **Nothing is written until you confirm.** Leaving a person, quitting, or applying a fix shows a diff of exactly
-  which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file changed on
-  disk while the TUI was open, nothing is written. Comments, blank lines and the order of your records stay as they
-  were; a record written as a one-line `{...}` is rewritten in block style only when an edit needs more room, and
-  the diff shows it. Writes are atomic, and CRLF line endings and a byte-order mark are kept.
+  which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file's content
+  changed on disk while the TUI was open (a plain `touch` does not count) or a file is read-only, nothing is written.
+  Comments, blank lines and the order of your records stay as they were; a record written as a one-line `{...}` is
+  rewritten in block style only when an edit needs more room, and the diff shows it. Writes are atomic: every file is
+  prepared before any is replaced, and if one still fails the review says which files were written. CRLF line
+  endings and a byte-order mark are kept.
 - `F1` or `?` shows the keys. A family with more than one file in `family/` asks which file a new person goes in.
 
 Without a terminal (a pipe, a script) a bare `cronicl` still prints the usage error, and every other command works
