@@ -384,6 +384,47 @@ def test_build_still_clears_output_written_before_the_marker_existed(tmp_path, w
     assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
 
 
+def _fail_midway(monkeypatch):
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("cronicl.site.render._write_noindex_files", boom)  # runs after the folders are written
+
+
+def test_a_build_that_fails_midway_does_not_lock_its_output_folder(tmp_path, write_family, monkeypatch):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    with monkeypatch.context() as patch:
+        _fail_midway(patch)
+        with pytest.raises(OSError):
+            main(["build", "--dir", str(root), "--out", str(out)])
+    assert (out / ".cronicl-build").is_file()
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+
+
+def test_a_failed_rebuild_of_output_from_before_the_marker_does_not_lock_it(tmp_path, write_family, monkeypatch):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+    (out / ".cronicl-build").unlink()
+    with monkeypatch.context() as patch:
+        _fail_midway(patch)
+        with pytest.raises(OSError):
+            main(["build", "--dir", str(root), "--out", str(out)])
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+
+
+def test_build_still_refuses_a_folder_it_did_not_write_and_leaves_no_marker(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "hugo"
+    (out / "data").mkdir(parents=True)
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 2
+    assert not (out / ".cronicl-build").exists()
+
+
 def test_init_never_overwrites_an_existing_family(tmp_path):
     (tmp_path / "family.yml").write_text("a:\n  name: {given: A}\n", encoding="utf-8")
     (tmp_path / "family.schema.json").write_text("{}", encoding="utf-8")
@@ -399,3 +440,29 @@ def test_init_does_not_add_family_yml_next_to_a_family_folder(tmp_path):
     assert main(["init", "--dir", str(tmp_path)]) == 0
     assert not (tmp_path / "family.yml").exists()
     assert main(["check", "--dir", str(tmp_path)]) == 0
+
+
+def test_build_does_not_treat_a_folder_with_two_generated_files_as_its_own(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "other"
+    (out / "data").mkdir(parents=True)
+    (out / "data" / "keep.txt").write_text("x", encoding="utf-8")
+    (out / "viewer.js").write_text("", encoding="utf-8")
+    (out / "layout.json").write_text("{}", encoding="utf-8")
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 2
+    assert (out / "data" / "keep.txt").exists()
+
+
+def test_build_refuses_when_a_data_file_is_a_link_into_the_output(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+    real = root / "family.yml"
+    (out / "data").mkdir(exist_ok=True)
+    moved = out / "data" / "family.yml"
+    real.rename(moved)
+    real.symlink_to(moved)
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 2
+    assert moved.exists()

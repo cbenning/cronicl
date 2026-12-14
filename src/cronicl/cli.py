@@ -175,9 +175,11 @@ def cmd_build(args) -> int:
         if (out / folder).resolve() == data or out.resolve() == data or data in out.resolve().parents:
             print(f"error: --out {out} would overwrite the data folder {root / folder}; choose another folder", file=sys.stderr)
             return 2
-    if clears(out, root):
-        print(f"error: --out {out} would delete the data folder {root}; choose another folder", file=sys.stderr)
-        return 2
+    for path in (root, root / "family.yml", root / "family", root / "site.yml", root / "media", root / "archive"):
+        # also each data file by itself: it may be a link into the output folder
+        if clears(out, path):
+            print(f"error: --out {out} would delete {path}; choose another folder", file=sys.stderr)
+            return 2
     summary = build_site(tree, out, today=today, media_dir=root / "media")
     for note in summary.notes:
         print(f"WARNING {note}")

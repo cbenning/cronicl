@@ -276,6 +276,7 @@ _GENERATED_FILES = ("index.html", "tree.html", "layout.json", "index.json", "tim
 
 # A build leaves this file in its output folder, so the next build knows the folders it clears are its own.
 BUILD_MARKER = ".cronicl-build"
+BUILD_MARKER_TEXT = "written by cronicl build; the next build may replace what it wrote here\n"
 
 
 class OutputRefused(Exception):
@@ -293,8 +294,8 @@ def clears(out_dir: Path, path: Path) -> bool:
 
 
 def _own_output(out_dir: Path) -> bool:
-    # Output from before the marker existed is recognised by two files only a cronicl build writes.
-    return (out_dir / BUILD_MARKER).is_file() or all((out_dir / name).is_file() for name in ("viewer.js", "layout.json"))
+    # Output from before the marker existed is recognised by three files only a cronicl build writes.
+    return (out_dir / BUILD_MARKER).is_file() or all((out_dir / name).is_file() for name in ("viewer.js", "layout.json", "index.json"))
 
 
 NOINDEX_MARK = "# written by cronicl (noindex: true)"
@@ -336,6 +337,9 @@ def _clear_generated(out_dir: Path) -> None:
                 f"{out_dir} already holds {', '.join(foreign)}, which a build would replace but did not write; "
                 "choose an empty or new output folder"
             )
+    # Claim the folder before deleting or writing anything: a build that fails midway must not leave a folder
+    # that the next build no longer recognises as its own.
+    _write(out_dir / BUILD_MARKER, BUILD_MARKER_TEXT)
     for name in _GENERATED_DIRS:
         shutil.rmtree(out_dir / name, ignore_errors=True)
     for name in _GENERATED_FILES:
@@ -544,5 +548,4 @@ def build_site(
             shutil.copyfile(source, target)
             written += 1
     notes = _write_noindex_files(out_dir, noindex_on(tree.site))
-    (out_dir / BUILD_MARKER).write_text("written by cronicl build; the next build may replace what it wrote here\n", encoding="utf-8")
     return BuildSummary(people=len(payloads), files=written, notes=notes)
