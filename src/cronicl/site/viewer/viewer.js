@@ -639,6 +639,11 @@
             var bio = document.createElement('div');
             bio.className = 'bio';
             bio.innerHTML = p.bodyHtml;
+            // the text names images from the site root (media/ada.jpg); this page may be in a folder
+            Array.prototype.forEach.call(bio.querySelectorAll('img'), function (img) {
+              var src = img.getAttribute('src') || '';
+              if (src.indexOf('media/') === 0) img.setAttribute('src', ROOT + src);
+            });
             body.appendChild(bio);
             var more = link(ROOT + 'p/' + id + '/', 'Read more');
             more.className = 'read-more';
