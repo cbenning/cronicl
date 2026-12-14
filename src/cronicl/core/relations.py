@@ -46,6 +46,45 @@ class Relations:
     issues: list[Issue] = field(default_factory=list)
 
 
+def all_parents(relations: Relations, pid: str) -> list[str]:
+    """Every parent of `pid`, birth parents first (from their own `parents:` or someone else's `children:`), then
+    adoptive parents. Kinship rules (loops, parent counts) use this: `parents` hides the birth line of an adoptee."""
+    found = list(relations.birth_parents.get(pid, []))
+    found += [p for p in relations.adoptive_parents.get(pid, []) if p not in found]
+    return found
+
+
+def all_children(relations: Relations, pid: str) -> list[str]:
+    """Everyone who has `pid` among their parents of any kind, sorted."""
+    people = set(relations.birth_parents) | set(relations.adoptive_parents)
+    return sorted(child for child in people if pid in all_parents(relations, child))
+
+
+def ancestors(relations: Relations, pid: str) -> set[str]:
+    """Everyone above `pid` through any parent link (`pid` itself only when they are their own ancestor)."""
+    return _walk(pid, lambda person: all_parents(relations, person))
+
+
+def descendants(relations: Relations, pid: str) -> set[str]:
+    """Everyone below `pid` through any parent link (`pid` itself only when they are their own ancestor)."""
+    below: dict[str, list[str]] = {}
+    for child in sorted(set(relations.birth_parents) | set(relations.adoptive_parents)):
+        for parent in all_parents(relations, child):
+            below.setdefault(parent, []).append(child)
+    return _walk(pid, lambda person: below.get(person, []))
+
+
+def _walk(pid: str, step) -> set[str]:
+    seen: set[str] = set()
+    stack = [pid]
+    while stack:
+        for nxt in step(stack.pop()):
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return seen
+
+
 def couple_id(partners: list[str]) -> str:
     ordered = sorted(partners)
     return "+".join(ordered) if len(ordered) > 1 else f"{ordered[0]}+"

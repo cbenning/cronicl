@@ -81,8 +81,11 @@ edit by hand, and the TUI changes only the lines it has to.
   Warnings are marked in the list.
 - **Edit a person** as their record: one field per line, and Enter on a line opens an editor that fits it. Text is
   plain, dates read back to you as you type (and F2 to F7 insert *about*, *before*, *after*, *between*, *from-to* and
-  *unknown*), `sex` and event types are lists, parents and partners are picked by name from a list that never offers
-  someone who would make a loop. Long text and raw YAML open a text box (Ctrl+S saves).
+  *unknown*), `sex` and event types are lists, and parents, children and partners are picked by name from a list.
+  The parent and child pickers never offer someone who would make a loop (through birth or adoptive parents); the
+  partner picker never offers the person's own parents or children. Places, media files and event types can also be
+  typed: Enter keeps what you typed unless it matches a suggestion exactly; ↓ moves to a suggestion. Long text
+  and raw YAML open a text box (Ctrl+S saves; Esc asks before throwing away what you typed).
 - **Add things** with `a`: a searchable list of the fields this record does not have yet, each event type, a partner
   (with the marriage date and place) and a child. Choosing "New person…" in any picker creates one. The child and parent pickers stay open for more picks:
   Enter adds the highlighted person, Esc is done (a person's parent picker closes by itself at two parents).
@@ -96,7 +99,8 @@ edit by hand, and the TUI changes only the lines it has to.
   rewritten in block style only when an edit needs more room, and the diff shows it. Writes are atomic: every file is
   prepared before any is replaced, and if one still fails the review says which files were written. CRLF line
   endings and a byte-order mark are kept.
-- `F1` or `?` shows the keys. A family with more than one file in `family/` asks which file a new person goes in.
+- `F1` or `?` shows the keys. With more than one file in `family/`, a new person made with Ctrl+N asks which file it
+  goes in; a child, parent or partner made from a person goes in that person's file.
 
 Without a terminal (a pipe, a script) a bare `cronicl` still prints the usage error, and every other command works
 as before.
