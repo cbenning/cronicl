@@ -93,10 +93,12 @@ edit by hand, and the TUI changes only the lines it has to.
 - **Fix warnings**: `F2` (or `w` on a person) lists everything `cronicl check` reports; Enter jumps to the line, `f`
   proposes the fix. A `death: no` is never turned into a death without asking: the default answer is "they are alive".
 - **Nothing is written until you confirm.** Leaving a person, quitting, or applying a fix shows a diff of exactly
-  which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file changed on
-  disk while the TUI was open, nothing is written. Comments, blank lines and the order of your records stay as they
-  were; a record written as a one-line `{...}` is rewritten in block style only when an edit needs more room, and
-  the diff shows it. Writes are atomic, and CRLF line endings and a byte-order mark are kept.
+  which lines change in which file. Enter writes, `n` keeps editing, `x` discards everything. If a file's content
+  changed on disk while the TUI was open (a plain `touch` does not count) or a file is read-only, nothing is written.
+  Comments, blank lines and the order of your records stay as they were; a record written as a one-line `{...}` is
+  rewritten in block style only when an edit needs more room, and the diff shows it. Writes are atomic: every file is
+  prepared before any is replaced, and if one still fails the review says which files were written. CRLF line
+  endings and a byte-order mark are kept.
 - `F1` or `?` shows the keys. With more than one file in `family/`, a new person made with Ctrl+N asks which file it
   goes in; a child, parent or partner made from a person goes in that person's file.
 
@@ -108,7 +110,11 @@ as before.
 Every command that works on a cronicl folder takes `--dir DIR` (`-C DIR`), before or after the subcommand.
 If it is omitted, `$CRONICL_DIR` is used, and failing that the current directory. Every command that writes
 files previews by default and needs `--apply` (`-a`). Writers change only the lines they must: comments, blank
-lines and the order of records stay as you left them.
+lines and the order of records stay as you left them. Every result is read back before it is written, and a
+command that changes several files checks and prepares all of them before replacing any, so a read-only file or a
+full disk stops it with nothing written. Each file is replaced as a whole (a crash leaves the old file or the new one,
+never half of one); its mode is kept, but its owner, ACLs and hard links are not, and a single file mounted into a
+container cannot be replaced. If a replace fails after another has happened, the error names the files already written.
 
 | Command | What it does |
 |---|---|

@@ -1,6 +1,7 @@
 """The family as the TUI sees it: the texts of the files, the tree read from them, and every issue `check` reports."""
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -30,12 +31,20 @@ class Row:
     children: str = ""  # compact: the first few children's given names, "Ada, Tom +2"
 
 
-def read_disk(data_dir: Path) -> tuple[str | None, dict[str, str]]:
-    """The text of site.yml (None when absent) and of each family file, exactly as stored (line endings kept)."""
+def read_disk(data_dir: Path, stamps: dict[str, str] | None = None) -> tuple[str | None, dict[str, str]]:
+    """The text of site.yml (None when absent) and of each family file, exactly as stored (line endings kept).
+
+    When `stamps` is given it is filled with the sha256 of each family file, taken from the same bytes as its text, so
+    a save made elsewhere between two reads cannot slip past the stale-file check."""
     data_dir = Path(data_dir)
     site = data_dir / "site.yml"
     site_text = site.read_bytes().decode("utf-8") if site.is_file() else None
-    files = {p.relative_to(data_dir).as_posix(): p.read_bytes().decode("utf-8") for p in family_files(data_dir)}
+    files = {}
+    for p in family_files(data_dir):
+        name, data = p.relative_to(data_dir).as_posix(), p.read_bytes()
+        files[name] = data.decode("utf-8")
+        if stamps is not None:
+            stamps[name] = hashlib.sha256(data).hexdigest()
     return site_text, files
 
 
