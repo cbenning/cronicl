@@ -315,7 +315,7 @@ def test_a_death_that_does_not_count_is_not_exported_as_a_death(tmp_path):
 
 
 # ---- import: a DEAT with words for a date is a death
-@pytest.mark.parametrize("phrase", ["Stillborn", "Deceased", "Bef. 1990", "11 FEB 1731/32"])
+@pytest.mark.parametrize("phrase", ["Stillborn", "Deceased", "Bef. 1990", "@#DJULIAN@ 11 FEB 1731"])
 def test_an_imported_death_with_a_date_phrase_still_counts_as_a_death(phrase):
     nodes, _ = parse_nodes(f"0 HEAD\n0 @I1@ INDI\n1 NAME A /B/\n1 DEAT\n2 DATE {phrase}\n0 TRLR\n")
     [person] = import_nodes(nodes).people

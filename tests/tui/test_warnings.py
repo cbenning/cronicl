@@ -122,8 +122,8 @@ def test_choosing_they_died_writes_unknown(tmp_path):
         return diff
 
     diff = drive(tmp_path, script)
-    assert "+  death: unknown" in diff
-    assert "death: unknown" in (tmp_path / "family.yml").read_text(encoding="utf-8")
+    assert "+  death: 'unknown'" in diff  # an edit keeps the quotes the value had, as every in-place edit does
+    assert "death: 'unknown'" in (tmp_path / "family.yml").read_text(encoding="utf-8")
 
 
 def test_a_warning_without_a_fix_says_so(tmp_path):
@@ -167,3 +167,20 @@ def test_a_clean_family_says_there_is_nothing_to_fix(tmp_path):
         return texts(app)
 
     assert "No warnings" in drive(tmp_path, script)
+
+
+def test_enter_on_a_couple_record_warning_opens_the_partner_and_lands_on_the_row(tmp_path):
+    folder(tmp_path, family=FAMILY.replace("{type: marriage, date: 1815-01-02", "{type: marrige, date: 1815-01-02"))
+
+    async def script(pilot, app):
+        from textual.widgets import OptionList
+
+        await open_warnings(pilot, app)
+        await highlight(pilot, app, "W-COUPLE-EVENT-TYPE", selector="#warnings")
+        await pilot.press("enter")
+        await pilot.pause()
+        widget = app.screen.query_one("#record", OptionList)
+        return screen_name(app), str(widget.get_option_at_index(widget.highlighted).prompt)
+
+    name, row = drive(tmp_path, script)
+    assert name == "PersonScreen" and "⚠" in row and "event" in row  # a flow-style event is one line: its item row

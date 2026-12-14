@@ -146,3 +146,12 @@ def test_the_search_finds_people_with_unknown_death_dates(tmp_path, write_family
     tree = load(tmp_path, write_family)
     (hit,) = [h for h in search_people(tree, "gone", today=TODAY) if h.id == "gone-unknown"]
     assert hit.living is False
+
+
+def test_edit_links_encode_the_file_and_join_the_subject_to_an_existing_query():
+    site = {"edit_url": "https://x.example/edit?f={file}&l={line}", "contact": "mailto:me@example.org?cc=you@example.org"}
+    edit, contact = page_links(site, "a", "Ann", source="family/Ann & Bo#1.yml", line=3)
+    assert edit["href"] == "https://x.example/edit?f=family/Ann%20%26%20Bo%231.yml&l=3"
+    assert contact["href"] == "mailto:me@example.org?cc=you@example.org&subject=Correction%3A%20Ann%20%28a%29"
+    (plain,) = page_links({"contact": "mailto:me@example.org"}, "a", "Ann")
+    assert plain["href"] == "mailto:me@example.org?subject=Correction%3A%20Ann%20%28a%29"

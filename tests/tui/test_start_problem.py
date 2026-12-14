@@ -98,3 +98,17 @@ def test_an_editor_with_arguments_is_split(tmp_path, monkeypatch):
 
     drive(tmp_path, script)
     assert calls[0][:2] == ["code", "-w"]
+
+
+def test_a_missing_editor_is_reported_not_a_crash(tmp_path, monkeypatch):
+    folder(tmp_path, family="a:\n  name: [unclosed\n")
+    monkeypatch.setenv("EDITOR", "no-such-editor-cronicl-test")
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.setattr("cronicl.tui.app.CroniclApp.suspend", lambda self: contextlib.nullcontext())
+
+    async def script(pilot, app):
+        await pilot.press("e")
+        await pilot.pause()
+        return app.is_running, screen_name(app)
+
+    assert drive(tmp_path, script) == (True, "ProblemScreen")

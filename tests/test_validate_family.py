@@ -41,7 +41,7 @@ CASES = [
     ("W-EVENT-PLACEMENT", "a:\n  name: {given: A}\n  events:\n    - {type: marriage, date: 1900}\n", [4]),
     ("W-NO-NAME", "a:\n  birth: 1850\n", [1]),
     ("E-DANGLING-REF", "a:\n  name: {given: A}\n  parents: [ghost]\n", [3]),
-    ("E-CYCLE", "a:\n  name: {given: A}\n  parents: [b]\nb:\n  name: {given: B}\n  parents: [a]\n", [1]),
+    ("E-CYCLE", "a:\n  name: {given: A}\n  parents: [b]\nb:\n  name: {given: B}\n  parents: [a]\n", [1, 4]),
     ("W-DUPLICATE-KEY", "a:\n  name: {given: A}\n  birth: 1850\n  birth: 1860\n", [4]),
     ("E-RECORD-KEY", "Not A Key:\n  name: X\n", [1]),
     ("E-BAD-FAMILY", "a:\n\tname: A\n", [2]),

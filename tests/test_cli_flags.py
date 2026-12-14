@@ -27,7 +27,7 @@ def test_every_state_command_takes_dir(tmp_path, write):
     ged.write_text("0 HEAD\n0 @I1@ INDI\n1 NAME A /B/\n0 TRLR\n", encoding="utf-8")
     assert main(["rename", "smith-bob", "smith-robert", "--dir", str(tmp_path)]) == 0  # dry run
     assert main(["search", "bob", "--dir", str(tmp_path)]) == 0
-    assert main(["import-gedcom", str(ged), "--dir", str(tmp_path)]) == 0  # dry run
+    assert main(["import-gedcom", str(ged), "--dir", str(tmp_path)]) == 2  # dry run: it sees the people in --dir, so --apply would refuse
     assert main(["build", "--dir", str(tmp_path), "--out", str(tmp_path / "out")]) == 0
     assert main(["edit", "mark-living", "smith-bob", "--dir", str(tmp_path)]) == 0
 

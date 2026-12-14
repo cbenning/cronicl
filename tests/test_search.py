@@ -88,6 +88,24 @@ def test_living_flag_follows_the_existing_rules_without_inference(make_tree):
     assert abby.living is True  # no dates at all: unknown, so flagged
 
 
+def test_living_flag_uses_the_cutoff_years(make_tree):
+    tree = sample(make_tree)
+    assert search_people(tree, "bob 1950", today=TODAY)[0].living is True
+    assert search_people(tree, "bob 1950", today=TODAY, cutoff_years=50)[0].living is False
+
+
+def test_cli_uses_the_sites_cutoff_years(tmp_path, write, capsys):
+    write(tmp_path, "site.yml", "title: T\nschema_version: 3\nprivacy:\n  cutoff_years: 25\n")
+    write(tmp_path, "family.yml", "smith-bob:\n  name: {given: Bob, surname: Smith}\n  birth: 1950\n")
+    capsys.readouterr()
+    assert main(["search", "bob", "--format", "json", "--dir", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["living"] is False
+    assert main(["search", "bob", "--dir", str(tmp_path)]) == 0
+    assert "*" not in capsys.readouterr().out
+    write(tmp_path, "family.yml", "smith-bob:\n  name: {given: Bob, surname: Smith}\n  birth: 2010\n")
+    assert main(["search", "bob", "--dir", str(tmp_path)]) == 0
+    assert "born <25 years ago" in capsys.readouterr().out
+
 def test_cli_text_json_and_exit_codes(tmp_path, write, capsys):
     write(tmp_path, "site.yml", "title: T\nschema_version: 3\n")
     write(tmp_path, "family.yml", "smith-bob:\n  name: {given: Bob, surname: Smith}\n  birth: 1950\n")
@@ -126,3 +144,23 @@ def test_search_finds_event_values_and_places(make_tree):
     ])
     assert [h.id for h in search_people(tree, "carpenter", today=date(2026, 1, 1))] == ["a"]
     assert [h.id for h in search_people(tree, "halifax", today=date(2026, 1, 1))] == ["a"]
+
+
+def test_repeated_searches_reuse_the_index_until_the_tree_changes(make_tree, monkeypatch):
+    import dataclasses
+
+    from cronicl.core import search
+
+    calls = []
+    real = search.build_relations
+    monkeypatch.setattr(search, "build_relations", lambda tree: calls.append(tree) or real(tree))
+    tree = sample(make_tree)
+    for query in ("s", "sm", "smi", "smith"):
+        search_people(tree, query, today=TODAY)
+    assert len(calls) == 1
+    tree.people["zoe-ng"] = dataclasses.replace(tree.people["zoe-ng"], surname="Smith")
+    assert "zoe-ng" in ids(search_people(tree, "smith", today=TODAY)) and len(calls) == 2
+    del tree.people["zoe-ng"]
+    assert "zoe-ng" not in ids(search_people(tree, "smith", today=TODAY)) and len(calls) == 3
+    hit = next(h for h in search_people(sample(make_tree), "bob 1950", today=TODAY) if h.id == "smith-bob")
+    assert hit.parents == ["John Smith", "Mary Brown"] and len(calls) == 4  # a different tree has its own index

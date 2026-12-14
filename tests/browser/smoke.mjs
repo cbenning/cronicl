@@ -73,6 +73,14 @@ async function main() {
     }
     throw new Error('page did not load: ' + page);
   };
+  const until = async (expr, what) => { // pages fill in after a fetch, which can take longer than two frames on a slow runner
+    for (let i = 0; i < 300; i++) { // up to 30s
+      if (await ev(expr)) return true;
+      await sleep(100);
+    }
+    console.log('      (timed out waiting for ' + what + ')');
+    return false;
+  };
   const shot = async (name) => {
     const r = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(`${shots}/${name}.png`, Buffer.from(r.result.data, 'base64'));
@@ -385,11 +393,6 @@ async function main() {
   check('the legend ends sit on one line with space between them', (await ev(`(() => { const s = [...document.querySelectorAll('#legend .legend-ends span')]; const r = s.map((e) => e.getBoundingClientRect()); return s.length > 1 && r.every((b, i) => b.height < 24 && (i === 0 || b.left - r[i - 1].right >= 8)); })()`)) === true);
 
   // ---- routing, selection and input (#42)
-  const until = async (expr, what) => {
-    for (let i = 0; i < 100; i++) { if (await ev(expr)) return true; await sleep(50); }
-    console.log('      (timed out waiting for ' + what + ')');
-    return false;
-  };
   const tf = () => ev(`document.querySelector('#tree > g').getAttribute('transform')`);
   const KEYS = { Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, '0': 48 };
   const key = async (k) => {
@@ -593,6 +596,7 @@ async function main() {
   await shot('person-page-light');
 
   await navigate(base + '/tree/#smith-bob');
+  check('the panel fills in', await until(`!!document.querySelector('#panel .summary')`, 'the panel'));
   check('the panel shows the life summary and no separate places line', (await ev(`(() => { const s = document.querySelector('#panel .summary'); return !!s && /^Born /.test(s.textContent) && !document.querySelector('#panel .places'); })()`)) === true);
 
   await navigate(base + '/p/ellsworth-maude/');

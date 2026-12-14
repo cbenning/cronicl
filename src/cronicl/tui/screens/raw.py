@@ -8,6 +8,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Label, TextArea
 
 from ...core.recordedit import EditRefused, record_text, replace_record
+from ..session import Unreadable
+from .editors import confirm_discard, was_typed_in
 
 
 class RawScreen(ModalScreen[bool]):
@@ -18,9 +20,10 @@ class RawScreen(ModalScreen[bool]):
         self.session, self.key, self.source = session, key, source
 
     def compose(self) -> ComposeResult:
+        self.original = record_text(self.session.staged[self.source], self.key)
         with Vertical(classes="dialog wide tall"):
             yield Label(f"{self.key}  ·  {self.source}", classes="dialog-title")
-            yield TextArea(record_text(self.session.staged[self.source], self.key), id="area", language="yaml")
+            yield TextArea(self.original, id="area", language="yaml")
             yield Label("", id="raw-error")
             yield Label("Ctrl+S saves (the record is checked first) · Esc cancels", classes="hint")
 
@@ -35,8 +38,12 @@ class RawScreen(ModalScreen[bool]):
             self.query_one("#raw-error", Label).update(f"[b red]Cannot save:[/] {exc}")
             return
         if new != self.session.staged[self.source]:
-            self.session.stage(self.source, new)
+            try:
+                self.session.stage(self.source, new)
+            except Unreadable as exc:
+                self.query_one("#raw-error", Label).update(f"[b red]Cannot save:[/] {exc}")
+                return
         self.dismiss(True)
 
     def action_cancel(self) -> None:
-        self.dismiss(False)
+        confirm_discard(self, was_typed_in(self.query_one("#area", TextArea).text, self.original), False)

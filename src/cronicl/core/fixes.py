@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 from .catalog import SEX_WORDS
+from .dates import from_gedcom, parse_date, parse_span
 from .issues import Issue
 from .model import Tree
 from .recordedit import EditRefused, paths_at_line, record_data, remove, rename_key, set_value
@@ -57,6 +58,18 @@ def fix_options(tree: Tree, files: dict[str, str], issue: Issue) -> list[FixOpti
         return []
 
 
+def _alive_label(death) -> str:
+    """The label of "they are alive": removing a death also removes whatever else is written in it, so it says what."""
+    others = [key for key in (death if isinstance(death, dict) else {}) if key != "date"]
+    return f"they are alive: remove the death, with its {', '.join(others)}" if others else "they are alive: remove the death line"
+
+
+def _is_one_date(value: str) -> bool:
+    """Whether `value` is a single date a death can have: not a span, and not a range that runs backwards."""
+    parsed = parse_date(value)
+    return parsed is not None and parse_span(value) is None and not (parsed.last_year is not None and parsed.last_year < parsed.year)
+
+
 def _options(text: str, issue: Issue) -> list[FixOption]:
     code, message = issue.code, issue.message
     if code == "W-BLANK":
@@ -69,6 +82,11 @@ def _options(text: str, issue: Issue) -> list[FixOption]:
             return []
         path = _pick(text, issue.line, steps=_steps(match.group(1)))
         if not path:
+            return []
+        container = record_data(text, path[0])
+        for step in path[1:-1]:
+            container = container[step]
+        if match.group(2) in container:  # renaming would make a duplicate key and lose one of the two values
             return []
         renamed = rename_key(text, path, match.group(2))
         if match.group(2) == "death":  # renaming to death would mark someone deceased: ask, and the default changes nothing
@@ -102,22 +120,24 @@ def _options(text: str, issue: Issue) -> list[FixOption]:
         if not path:
             return []
         record = path[0]
-        data = record_data(text, record)
-        if isinstance(data.get("death"), str):  # written fresh, so a quoted 'no' does not leave 'unknown' in quotes
-            died = set_value(remove(text, (record, "death")), (record, "death"), "unknown")
-        else:
-            died = set_value(text, (record, "death", "date"), "unknown")
-        return [
-            _one(issue, text, remove(text, (record, "death")), "they are alive: remove the death line", default=True),
-            _one(issue, text, died, "they died, date not known: write unknown"),
+        death = record_data(text, record).get("death")
+        where = (record, "death") if isinstance(death, str) else (record, "death", "date")
+        written = death if isinstance(death, str) else (death or {}).get("date")
+        options = [
+            _one(issue, text, remove(text, (record, "death")), _alive_label(death), default=True),
+            _one(issue, text, set_value(text, where, "unknown"), "they died, date not known: write unknown"),
         ]
+        value, ok = from_gedcom(written) if code == "W-DATE-UNPARSED" and isinstance(written, str) else ("", False)
+        if ok and _is_one_date(value):
+            options.append(_one(issue, text, set_value(text, where, value), f"the date is {value}: write it that way (they will count as deceased)"))
+        return options
     if code == "W-LIVING-AND-DEATH":
         path = _pick(text, issue.line, last="living", length=2)
         if not path:
             return []
         record = path[0]
         return [
-            _one(issue, text, remove(text, (record, "death")), "they are alive: remove the death", default=True),
+            _one(issue, text, remove(text, (record, "death")), _alive_label(record_data(text, record).get("death")), default=True),
             _one(issue, text, remove(text, (record, "living")), "they died: remove `living: true`"),
         ]
     return []

@@ -710,15 +710,18 @@
           if (p.bodyHtml) {
             var bio = document.createElement('div');
             bio.className = 'bio';
-            // The bio was written for the person's own page: read its relative links and images from there. A
-            // template is inert, so nothing loads from the wrong address first.
+            // The bio was written for the person's own page: read its links from there. Its images name files from the
+            // site root (media/ada.jpg), whatever page shows them. A template is inert, so nothing loads from the
+            // wrong address first.
             var parsed = document.createElement('template');
             parsed.innerHTML = p.bodyHtml;
             var pageBase = new URL(ROOT + 'p/' + id + '/', location.href).href;
-            Array.prototype.forEach.call(parsed.content.querySelectorAll('[href], [src]'), function (el) {
-              ['href', 'src'].forEach(function (attr) {
-                if (el.hasAttribute(attr)) el.setAttribute(attr, resolveRef(el.getAttribute(attr), pageBase));
-              });
+            var rootBase = new URL(ROOT, location.href).href;
+            Array.prototype.forEach.call(parsed.content.querySelectorAll('[href]'), function (el) {
+              el.setAttribute('href', resolveRef(el.getAttribute('href'), pageBase));
+            });
+            Array.prototype.forEach.call(parsed.content.querySelectorAll('img[src]'), function (img) {
+              img.setAttribute('src', resolveRef(img.getAttribute('src'), rootBase));
             });
             bio.appendChild(parsed.content);
             body.appendChild(bio);
