@@ -77,6 +77,11 @@ def gallery_config(site: dict) -> dict | None:
     return {"type": kind.name, "label": _label(gallery.get("label")), "url": url, "portraits": parse_bool(gallery.get("portraits")) is not False}
 
 
+def core_name(person) -> str:
+    """Given name and surname: a gallery lists "John Smith" whether or not the tree says "Jr." or "Dr"."""
+    return " ".join(part for part in (person.given, person.surname) if part)
+
+
 def namesakes(people: dict) -> dict[str, list[str]]:
     """Each person whose name folds to the same gallery name as someone else's, with the ids of those others.
 
@@ -84,8 +89,7 @@ def namesakes(people: dict) -> dict[str, list[str]]:
     """
     by_name: dict[str, list[str]] = {}
     for pid, person in people.items():
-        # Given name and surname only: a gallery lists "John Smith" whether or not the tree says "Jr." or "Dr.".
-        name = " ".join(part for part in (person.given, person.surname) if part)
+        name = core_name(person)
         if name and folds_cleanly(name) and fold_slug(name):
             by_name.setdefault(fold_slug(name), []).append(pid)
     return {pid: [x for x in ids if x != pid] for ids in by_name.values() if len(ids) > 1 for pid in ids}
@@ -129,7 +133,7 @@ def gallery_issues(site: dict, people: dict) -> list[Issue]:
                 issues.append(
                     Issue(
                         "W-GALLERY-NAMESAKE",
-                        f"{pid}: shares the name {" ".join(p for p in (person.given, person.surname) if p)!r} with {', '.join(sorted(others))}, so no photos are shown; "
+                        f"{pid}: shares the name {core_name(person)!r} with {', '.join(sorted(others))}, so no photos are shown; "
                         "set refs.gallery to their slug in the gallery",
                         person.location,
                     )
