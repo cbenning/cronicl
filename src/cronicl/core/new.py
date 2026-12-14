@@ -85,16 +85,20 @@ def plan_new_family(
 
 
 def append_text(target: Path, text: str) -> None:
-    """Add `text` to the end of a family file, keeping its line endings and touching nothing that is already there."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    existing = target.read_bytes() if target.exists() else b""
-    crlf = b"\r\n" in existing
-    newline = "\r\n" if crlf else "\n"
+    """Add `text` to the end of a family file, keeping its line endings and touching nothing that is already there.
+
+    The whole file is written again through `write_files`, so the result is checked and replaces the old file at once.
+    """
+    from .recordedit import without_empty_root
+    from .safewrite import write_files
+
+    existing = target.read_bytes().decode("utf-8") if target.exists() else ""
+    existing = without_empty_root(existing)
+    newline = "\r\n" if "\r\n" in existing else "\n"
     body = text.replace("\n", newline)
-    prefix = b""
-    if existing and not existing.endswith(b"\n"):
-        prefix += newline.encode()
-    if existing.strip():
-        prefix += newline.encode()  # a blank line between records
-    with open(target, "ab") as handle:
-        handle.write(prefix + body.encode("utf-8"))
+    prefix = ""
+    if existing and not existing.endswith("\n"):
+        prefix += newline
+    if existing.lstrip("\ufeff").strip():
+        prefix += newline  # a blank line between records
+    write_files({target: existing + prefix + body})

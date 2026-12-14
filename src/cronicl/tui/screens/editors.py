@@ -13,6 +13,8 @@ from textual.widgets.option_list import Option
 
 from ...core.catalog import COUPLE_EVENT_TYPES, EVENT_TYPES, FIELDS, Field
 from ...core.dates import format_date, is_unknown, parse_date, parse_span
+from ...core.relations import ancestors as relations_ancestors
+from ...core.relations import descendants as relations_descendants
 from ...core.search import tokenize
 from ..widgets import dialog_room, fit
 
@@ -72,6 +74,30 @@ class LongTextEditor(_Base):
 
     def action_save(self) -> None:
         self.dismiss(self.query_one("#area", TextArea).text.strip("\n"))
+
+    def action_cancel(self) -> None:
+        confirm_discard(self, was_typed_in(self.query_one("#area", TextArea).text, self.value), None)
+
+
+def was_typed_in(text: str, original: str) -> bool:
+    """Whether `text` in an editor differs from what it opened with. The editor rewrites mixed line endings to one
+    kind, so only the lines are compared, not the endings."""
+    return text.splitlines() != original.splitlines()
+
+
+def confirm_discard(screen: ModalScreen, changed: bool, result) -> None:
+    """Close `screen` with `result`, asking first when the text in it was changed."""
+    from .modals import Confirm
+
+    if not changed:
+        screen.dismiss(result)
+        return
+
+    def answered(yes: bool) -> None:
+        if yes:
+            screen.dismiss(result)
+
+    screen.app.push_screen(Confirm("Throw away what you typed?", "Discard"), answered)
 
 
 DATE_EXAMPLES = (
@@ -167,7 +193,17 @@ class ChoiceEditor(_Base):
                 matches += 1
         choices.add_options(rows)
         if rows:
-            choices.highlighted = 1 if (self.free and typed.strip() and matches) else 0
+            # Enter keeps what was typed unless it is exactly one of the options ("Lon" must not become "London, England").
+            # Differing only in case still counts, and takes the list's spelling, except for the value being edited:
+            # typing that over itself in another case is a correction.
+            exact = None
+            if self.free and typed.strip():
+                words = typed.strip()
+                options = [(i, v) for i, v in enumerate(self._values) if i > 0]
+                exact = next((i for i, v in options if v == words), None)
+                if exact is None:
+                    exact = next((i for i, v in options if v != self.value and v.casefold() == words.casefold()), None)
+            choices.highlighted = exact or 0
         elif not typed.strip():
             choices.highlighted = None
         if not typed.strip() and self.value in [v for v, _ in self.options]:
@@ -232,7 +268,7 @@ class PeoplePicker(_Base):
         self.query_one("#people-added", Label).display = False
         self._fill("")
 
-    def _fill(self, query: str) -> None:
+    def _fill(self, query: str, *, highlight: bool = True) -> None:
         from .finder import row_text
 
         people = self.query_one("#people", OptionList)
@@ -242,7 +278,7 @@ class PeoplePicker(_Base):
         if self.allow_new:
             options.append(Option("＋ New person…", id=self.NEW))
         people.add_options(options)
-        people.highlighted = 0 if options else None
+        people.highlighted = 0 if options and highlight else None
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self._fill(event.value)
@@ -268,9 +304,11 @@ class PeoplePicker(_Base):
         added.display = True
         query = self.query_one("#people-query", Input)
         if query.value:
-            query.value = ""  # typing a name then Enter picks them; the next Enter must not land on "New person…"
-        else:
-            self._fill("")
+            with query.prevent(Input.Changed):
+                query.value = ""  # typing a name then Enter picks them; the next Enter must not land on "New person…"
+        # Refilled now, not when a queued Changed arrives, and with nobody highlighted: an Enter queued behind this one
+        # (a slow stage, a key held down) must not pick whoever sorts first. Typing or the arrow keys highlight again.
+        self._fill("", highlight=False)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._pick()
@@ -286,30 +324,13 @@ class PeoplePicker(_Base):
 
 
 def descendants(family, pid: str) -> set[str]:
-    """Everyone below `pid` through the children of their couples."""
-    seen: set[str] = set()
-    stack = [pid]
-    relations = family.relations
-    while stack:
-        current = stack.pop()
-        for cid in relations.couples_of.get(current, []):
-            for kid in relations.kids.get(cid, []):
-                if kid not in seen:
-                    seen.add(kid)
-                    stack.append(kid)
-    return seen
+    """Everyone below `pid` through any parent link, birth or adoptive."""
+    return relations_descendants(family.relations, pid)
 
 
 def ancestors(family, pid: str) -> set[str]:
-    """Everyone above `pid` through their parents."""
-    seen: set[str] = set()
-    stack = [pid]
-    while stack:
-        for parent in family.relations.parents.get(stack.pop(), []):
-            if parent not in seen:
-                seen.add(parent)
-                stack.append(parent)
-    return seen
+    """Everyone above `pid` through any parent link, birth or adoptive."""
+    return relations_ancestors(family.relations, pid)
 
 
 def editor_for(app, record_key: str, path: tuple, value: str):

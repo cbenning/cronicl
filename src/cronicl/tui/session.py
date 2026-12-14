@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import os
-import shutil
-import tempfile
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from ..core.safewrite import write_files
 from ..core.yamltext import load_text
 from .model import Family, read_disk
 
@@ -27,16 +25,24 @@ class Unreadable(Exception):
     """The edited text cannot be read as a family file; nothing was written."""
 
 
+class ReloadFailed(Exception):
+    """Every change was written, but reading the files back afterwards failed."""
+
+
 @dataclass
 class FileDiff:
     name: str
     text: str  # a unified diff
 
 
-def _stamp(path: Path) -> tuple[int, int, str]:
-    data = path.read_bytes()
-    stat = path.stat()
-    return stat.st_size, stat.st_mtime_ns, hashlib.sha256(data).hexdigest()
+def _hash(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _stamp(path: Path) -> str | None:
+    """The sha256 of a file's bytes, or None when it is not a file. Only the content counts, so a plain `touch` (a sync
+    tool, a checkout) does not make a file look changed."""
+    return _hash(path.read_bytes()) if path.is_file() else None
 
 
 class Session:
@@ -49,10 +55,11 @@ class Session:
     # ---- loading --------------------------------------------------------------------------------------------------
     def reload(self) -> None:
         """Read everything from disk again; staged changes are dropped."""
-        self.site_text, files = read_disk(self.data_dir)
+        stamps: dict[str, str] = {}
+        self.site_text, files = read_disk(self.data_dir, stamps=stamps)
         self.loaded: dict[str, str] = dict(files)
         self.staged: dict[str, str] = dict(files)
-        self.stamps = {name: _stamp(self.data_dir / name) for name in files}
+        self.stamps: dict[str, str | None] = dict(stamps)
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -99,7 +106,10 @@ class Session:
 
     # ---- writing --------------------------------------------------------------------------------------------------
     def commit(self) -> None:
-        """Write every changed file; refuse (writing nothing) if any file changed on disk or the result is unreadable."""
+        """Write every changed file through `write_files`: refuse (writing nothing) if any file changed on disk, is
+        read-only, or the result is unreadable. If a replace fails midway, `PartialWrite` names the files written; those
+        (and any file that reached the disk before an interrupt) are no longer pending. If everything was written but
+        reading it back fails, ReloadFailed is raised instead."""
         names = self.changed_names()
         if any(i.code == "E-BAD-FAMILY" for i in self.family.issues):
             raise Unreadable("the edited text cannot be read as a family file")
@@ -107,37 +117,36 @@ class Session:
         for name in names:
             path = self.data_dir / name
             if name in self.stamps:
-                if not path.is_file() or _stamp(path) != self.stamps[name]:
+                if _stamp(path) != self.stamps[name]:
                     stale.append(name)
             elif path.exists():
                 stale.append(name)
         if stale:
             raise DiskChanged(stale)
-        for name in names:
-            path = self.data_dir / name
-            self._write(path, self.staged[name])
-            self.loaded[name] = self.staged[name]  # a failure further on must not call this file changed on disk
-            self.stamps[name] = _stamp(path)
-        self.reload()
-
-    @staticmethod
-    def _write(path: Path, text: str) -> None:
-        path = Path(os.path.realpath(path))  # a symlinked file is written through; the link stays
-        if path.exists() and not os.access(path, os.W_OK):
-            raise PermissionError(f"{path.name} is read-only")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        data = {name: self.staged[name].encode("utf-8") for name in names}
         try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(text.encode("utf-8"))
-                handle.flush()
-                os.fsync(handle.fileno())
-            if path.exists():
-                shutil.copymode(path, temp)
-            os.replace(temp, path)
+            write_files({self.data_dir / name: data[name] for name in names})
         except BaseException:
-            try:
-                os.unlink(temp)
-            except OSError:
-                pass
+            if self._settle(data) and self.on_change:
+                self.on_change()
             raise
+        self._settle(data)
+        try:
+            self.reload()
+        except (OSError, UnicodeDecodeError) as exc:
+            if self.on_change:
+                self.on_change()
+            raise ReloadFailed(f"the changes were written, but reading the files back failed: {exc}") from exc
+
+    def _settle(self, data: dict[str, bytes]) -> bool:
+        """Mark every file that now holds the staged bytes as written: no longer pending, and not changed on disk on a
+        retry. Returns whether there was one."""
+        settled = [name for name, blob in data.items() if _stamp(self.data_dir / name) == _hash(blob)]
+        for name in settled:
+            self._mark_written(name, data[name])
+        return bool(settled)
+
+    def _mark_written(self, name: str, data: bytes) -> None:
+        """`name` now holds `data` on disk: it is no longer pending, and must not look changed on disk on a retry."""
+        self.loaded[name] = self.staged[name]
+        self.stamps[name] = _hash(data)

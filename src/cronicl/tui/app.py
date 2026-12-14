@@ -80,7 +80,11 @@ class CroniclApp(App):
         if len(files) > 1:
             self.push_screen(ChoiceEditor("Which file?", [(name, "") for name in files], files[0]), self._new_person_in)
         else:
-            self._new_person_in(files[0] if files else "family.yml")
+            self._new_person_in(files[0] if files else self._first_file())
+
+    def _first_file(self) -> str:
+        """Where the first person goes when there is no family file yet."""
+        return "family/people.yml" if (Path(self.data_dir) / "family").is_dir() else "family.yml"
 
     def _new_person_in(self, source: str | None) -> None:
         if not source:
@@ -97,7 +101,7 @@ class CroniclApp(App):
 
         self.push_screen(NewPersonScreen(self.session.family.taken_ids()), made)
 
-    def stage_person(self, source: str, spec: dict, parents: list[str] | None = None) -> str:
+    def stage_person(self, source: str, spec: dict, parents: list[str] | None = None) -> str | None:
         """Stage the new person's record at the end of `source`; return their id."""
         from ..core.recordedit import EditRefused, add_person_record
         from .session import Unreadable
@@ -109,7 +113,7 @@ class CroniclApp(App):
         if parents:
             data["parents"] = list(parents)
         try:
-            self.session.stage(source, add_person_record(self.session.staged[source], spec["id"], data))
+            self.session.stage(source, add_person_record(self.session.staged.get(source, ""), spec["id"], data))
         except (EditRefused, Unreadable) as exc:
             self.notify(str(exc), severity="error")
             return None
@@ -129,6 +133,11 @@ class CroniclApp(App):
 
     async def action_quit(self) -> None:
         """Quit, but go through the diff first when something is staged."""
+        from .screens.diff import DiffScreen
+
+        if any(isinstance(screen, DiffScreen) for screen in self.screen_stack):
+            self.notify("Press Y to write the changes, X to discard them or N to keep editing.")
+            return  # the diff is already asking what to do with them
         if self.session is not None and self.session.changed:
             self.review_changes(lambda result: self.exit() if result != "back" else None)
         else:
