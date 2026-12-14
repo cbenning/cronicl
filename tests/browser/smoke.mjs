@@ -471,6 +471,64 @@ async function main() {
   await click('#panel .close');
   await settle();
 
+  // ---- what a third-party review of the above found
+  const rectCentre = (sel) => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  const realClick = async (sel) => {
+    const [x, y] = await rectCentre(sel);
+    await mouse('mousePressed', x, y, { button: 'left', buttons: 1, clickCount: 1 });
+    await mouse('mouseReleased', x, y, { button: 'left', clickCount: 1 });
+  };
+
+  await goto('#/focus/constructor');
+  await settle();
+  const afterInherited = await ev(`document.querySelectorAll('.node').length`);
+  await goto('#/tree');
+  check('an inherited property name in a focus address is nobody, and the tree still draws', afterInherited > 0 && (await ev(`document.querySelectorAll('.node').length`)) > 5, afterInherited);
+
+  await goto('#/tree');
+  await zoomOut();
+  const [fx, fy] = await centre('smith-john');
+  await mouse('mousePressed', fx, fy, { button: 'left', buttons: 1, clickCount: 1 });
+  await mouse('mouseReleased', fx, fy, { button: 'left', clickCount: 1 });
+  await key('0');
+  const fitted = await tf();
+  await sleep(700);
+  check('a zoom waiting out the double-click time is dropped when the view is moved by something else', (await tf()) === fitted, fitted + ' -> ' + (await tf()));
+  await click('#panel .close');
+  await settle();
+
+  await goto('#/tree');
+  await ev(`document.querySelector('.node[data-id="smith-bob"]').focus()`);
+  await key('Enter');
+  await until(`document.querySelector('#panel h2') && document.querySelector('#panel h2').textContent === 'Bob Smith'`, 'the panel');
+  await goto('#/tree');
+  await realClick('.node[data-id="smith-john"]');
+  await until(`document.querySelector('#panel h2') && document.querySelector('#panel h2').textContent === 'John Smith'`, 'the panel');
+  await realClick('#panel .close');
+  await settle();
+  check('closing a panel that was not opened from the keyboard does not send focus to an earlier person', (await ev(`document.activeElement.getAttribute('data-id') !== 'smith-bob'`)) === true, await ev(`document.activeElement.outerHTML.slice(0, 80)`));
+
+  await goto('#/tree');
+  let hidden = null;
+  for (let i = 0; i < 8 && hidden === null; i++) { // zoom in until a person is drawn past the edge
+    await ev(`document.getElementById('tree').dispatchEvent(new WheelEvent('wheel', { deltaY: -200, clientX: 300, clientY: 300, bubbles: true, cancelable: true }))`);
+    await settle();
+    hidden = await ev(`(() => { const t = document.getElementById('tree').getBoundingClientRect(); const n = [...document.querySelectorAll('.node')].find((g) => { const r = g.getBoundingClientRect(); return r.right < t.left || r.left > t.right || r.bottom < t.top || r.top > t.bottom; }); if (!n) return null; n.focus(); return n.getAttribute('data-id'); })()`);
+  }
+  await settle();
+  check('tabbing to a person off the edge brings them into view', hidden !== null && (await ev(`(() => { const t = document.getElementById('tree').getBoundingClientRect(); const r = document.querySelector('.node[data-id="${hidden}"]').getBoundingClientRect(); return r.left >= t.left && r.right <= t.right && r.top >= t.top && r.bottom <= t.bottom; })()`)) === true, hidden);
+  await goto('#/tree');
+
+  await goto('#/timeline/smith-bob');
+  await goto('#/timeline/constructor');
+  check('a timeline address that names nobody closes the panel and clears the row', (await ev(`document.getElementById('panel').hidden && !document.querySelector('.span-row.selected')`)) === true);
+  await goto('#/timeline');
+  await ev(`(() => { const s = document.getElementById('search'); s.focus(); s.value = 'smith bob'; s.dispatchEvent(new Event('input')); })()`);
+  await realClick('#results [role="option"]');
+  await until(`document.querySelector('#panel h2')`, 'the panel');
+  check('picking someone from the search with the mouse does not move focus into the panel', (await ev(`document.activeElement.tagName !== 'H2'`)) === true, await ev(`document.activeElement.outerHTML.slice(0, 80)`));
+  await goto('#/tree');
+
   // ---- keyboard and screen readers (#43)
   await goto('#/tree');
   check('the tree is a group of buttons, not one image', (await ev(`(() => { const t = document.getElementById('tree'); const n = [...document.querySelectorAll('.node')]; return t.getAttribute('role') !== 'img' && n.length > 5 && n.every((g) => g.getAttribute('tabindex') === '0' && g.getAttribute('role') === 'button' && /\\S/.test(g.getAttribute('aria-label') || '')); })()`)) === true);

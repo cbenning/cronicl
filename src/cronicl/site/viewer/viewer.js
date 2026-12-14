@@ -597,13 +597,18 @@
       return wrap;
     }
 
+    // Nobody is selected and no panel is shown; whatever focus it was to go back to is forgotten.
+    function hidePanel() {
+      state.selected = null;
+      panelReturn = null;
+      panel.hidden = true;
+      panel.textContent = '';
+    }
+
     function closePanel() {
       var hadFocus = panel.contains(document.activeElement);
       var back = panelReturn;
-      panelReturn = null;
-      state.selected = null;
-      panel.hidden = true;
-      panel.textContent = '';
+      hidePanel();
       tree.refresh();
       timeline.refresh();
       // deselecting leaves a person's line for the whole tree, and drops a selected person from a tree address
@@ -799,7 +804,7 @@
       var lin = null;
       var fullLayout = null;
       var focusId = null;
-      var focusCache = {};
+      var focusCache = Object.create(null); // keyed by person id: an id like `constructor` is nobody, not a property every object has
       // highlighted connectors are drawn after the plain ones, parents last so their line is never hidden
       var roleLayers = {};
       ['sibling', 'partner', 'child', 'parent'].forEach(function (role) {
@@ -870,6 +875,7 @@
           badge.textContent = '+' + more;
           g.appendChild(badge);
         }
+        g.addEventListener('focus', function () { reveal(id); });
         g.addEventListener('click', function (e) {
           e.stopPropagation();
           // the second click of a double-click is the dblclick's business
@@ -1056,6 +1062,20 @@
 
       function nodeEl(id) { return live.get('n:' + id) || null; }
 
+      // Tabbing to a person who is off the edge pans just far enough to show them: a focus ring nobody can see is no focus.
+      function reveal(id) {
+        var n = nodes.get(id);
+        if (!n) return;
+        var r = svgBox(), pad = 24;
+        var left = n.x * scale + tx, right = (n.x + n.w) * scale + tx, top = n.y * scale + ty, bottom = (n.y + n.h) * scale + ty;
+        var dx = left < pad ? pad - left : right > r.width - pad ? r.width - pad - right : 0;
+        var dy = top < pad ? pad - top : bottom > r.height - pad ? r.height - pad - bottom : 0;
+        if (!dx && !dy) return;
+        tx += dx;
+        ty += dy;
+        renderSoon();
+      }
+
       function fit() {
         var r = remeasure();
         var b = state.layout.bounds;
@@ -1076,7 +1096,7 @@
       }
 
       // How long a second click may take to make a double-click.
-      var DBLCLICK_MS = 400;
+      var DBLCLICK_MS = 500; // the usual system setting is 500ms
       var zoomTimer = 0;
 
       // `fromClick`: a click may be the first half of a double-click, so zooming in on the person waits until the
@@ -1111,8 +1131,7 @@
 
       function clearSelection() {
         if (state.selected === null && panel.hidden) return;
-        state.selected = null;
-        panel.hidden = true;
+        hidePanel();
         rebuild();
       }
 
@@ -1186,8 +1205,7 @@
         focusId = id;
         function apply(layout) {
           if (focusId !== id) return;
-          state.selected = null;
-          panel.hidden = true;
+          hidePanel();
           useLayout(layout);
           showFocusBar(id);
         }
@@ -1282,6 +1300,7 @@
 
       treeSvg.addEventListener('pointerdown', function (e) {
         if (e.pointerType === 'mouse' && e.button !== 0) return; // right and middle buttons are not a pan
+        clearTimeout(zoomTimer);
         if (!pointers.size) remeasure();
         pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         moved = false;
@@ -1335,6 +1354,7 @@
       });
       treeSvg.addEventListener('wheel', function (e) {
         e.preventDefault();
+        clearTimeout(zoomTimer);
         var r = svgBox();
         applyView(zoomAt({ scale: scale, tx: tx, ty: ty }, Math.exp(-wheelPixels(e.deltaY, e.deltaMode, r.height) * 0.0015), e.clientX - r.left, e.clientY - r.top), true);
       }, { passive: false });
@@ -1352,12 +1372,14 @@
         var pan = arrowPan(e.key, 80);
         if (!pan) return;
         e.preventDefault();
+        clearTimeout(zoomTimer);
         tx += pan.dx;
         ty += pan.dy;
         renderSoon();
       });
       controls.addEventListener('click', function (e) {
         var act = e.target && e.target.getAttribute && e.target.getAttribute('data-act');
+        if (act) clearTimeout(zoomTimer);
         if (act === 'zoom-in') zoomBy(ZOOM_STEP);
         else if (act === 'zoom-out') zoomBy(1 / ZOOM_STEP);
         else if (act === 'fit') {
@@ -1370,6 +1392,7 @@
         if (state.view !== 'tree' && state.view !== 'focus') return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
+        if (/^[-+=0]$/.test(e.key)) clearTimeout(zoomTimer);
         if (e.key === '+' || e.key === '=') zoomBy(ZOOM_STEP);
         else if (e.key === '-') zoomBy(1 / ZOOM_STEP);
         else if (e.key === '0') {
@@ -1685,9 +1708,7 @@
         focus = id;
         if (!id) {
           // an address naming nobody: nobody is selected
-          state.selected = null;
-          panel.hidden = true;
-          panel.textContent = '';
+          hidePanel();
         }
         if (!state.timeline) {
           if (loading) return;
@@ -1713,6 +1734,10 @@
         if (focus && !hasOwn(state.timeline.people, focus)) {
           tlHead.textContent = 'No such person: ' + focus;
           ready = false;
+          hidePanel();
+          drawnKey = ''; // the rows of whoever was shown before are gone, not left selected
+          gridLayer.textContent = '';
+          rowLayer.textContent = '';
           return;
         }
         prepare();
@@ -1846,10 +1871,11 @@
       setActive(-1);
     }
 
-    function pick(p) {
+    // `fromKeyboard`: only a pick made with the keyboard carries focus into the panel; a click leaves it where it is
+    function pick(p, fromKeyboard) {
       closeResults();
       search.value = '';
-      wantFocus = function () { search.focus(); };
+      if (fromKeyboard) wantFocus = function () { search.focus(); };
       if (state.view === 'focus' && tree.has(p.id)) tree.select(p.id, true, false);
       else go(state.view, p.id);
     }
@@ -1865,7 +1891,7 @@
         li.textContent = p.name + (p.years ? ' (' + p.years + ')' : '');
         // keep focus in the search box, so it does not blur and close the list before the click lands
         li.addEventListener('mousedown', function (e) { e.preventDefault(); });
-        li.addEventListener('click', function () { pick(p); });
+        li.addEventListener('click', function (e) { pick(p, e.detail === 0); }); // detail 0: a screen reader's activation, not a pointer
         results.appendChild(li);
       });
       activeResult = -1;
@@ -1881,9 +1907,9 @@
         e.preventDefault();
         setActive(stepActive(activeResult, e.key === 'ArrowDown' ? 1 : -1, shownPeople.length));
       } else if (e.key === 'Enter') {
-        if (!open) return;
+        if (!open || e.isComposing) return; // Enter that ends an input-method composition is not a pick
         e.preventDefault();
-        pick(shownPeople[activeResult >= 0 ? activeResult : 0]);
+        pick(shownPeople[activeResult >= 0 ? activeResult : 0], true);
       } else if (e.key === 'Escape') {
         if (!open) return;
         e.preventDefault();

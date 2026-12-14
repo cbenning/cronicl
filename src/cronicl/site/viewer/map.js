@@ -74,10 +74,12 @@
     return { steps: steps, acc: total - steps * unit };
   }
 
-  // A wheel event as zoom steps: one mouse notch (100px, or 3 lines) is one level, a trackpad needs a longer swipe.
+  // A wheel event as zoom steps: never more than one, however far it turned. Mice send 50 to 150px (or 3 lines) a notch,
+  // depending on the system, so any notch is one level; a trackpad sends many small movements, which add up.
   function wheelZoom(acc, deltaY, deltaMode) {
     var px = deltaMode === 1 ? deltaY * 40 : deltaMode === 2 ? deltaY * 800 : deltaY;
-    return zoomSteps(acc, -px, 100);
+    var r = zoomSteps(acc, -px, 50);
+    return r.steps ? { steps: r.steps > 0 ? 1 : -1, acc: 0 } : r;
   }
 
   var api = { zoomSteps: zoomSteps, wheelZoom: wheelZoom, project: project, unproject: unproject, tileUrl: tileUrl, validTemplate: validTemplate, tilesFor: tilesFor,
@@ -169,7 +171,7 @@
     }
 
     // Each pointer is tracked on its own: one drags, two pinch, so a second finger never makes the map jump.
-    var pointers = {}, count = 0, pinch = null, wheelAcc = 0, lastWheel = 0;
+    var pointers = {}, count = 0, pinch = null, wheelAcc = 0, lastWheel = 0, lastStep = 0;
     function spread() {
       var p = [];
       for (var k in pointers) p.push(pointers[k]);
@@ -207,10 +209,14 @@
     view.addEventListener('pointerup', stop); view.addEventListener('pointercancel', stop);
     view.addEventListener('wheel', function (e) {
       e.preventDefault();
-      var now = Date.now(); if (now - lastWheel > 400) wheelAcc = 0; lastWheel = now;
+      var now = Date.now();
+      if (now - lastStep < 120) return; // a fast flick or a spinning wheel takes a level at a time, not a dozen
+      if (now - lastWheel > 400) wheelAcc = 0;
+      lastWheel = now;
       var step = wheelZoom(wheelAcc, e.deltaY, e.deltaMode);
       wheelAcc = step.acc;
       if (!step.steps) return;
+      lastStep = now;
       var r = view.getBoundingClientRect();
       zoomAt(step.steps, e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
