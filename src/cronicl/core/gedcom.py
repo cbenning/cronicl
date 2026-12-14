@@ -6,11 +6,12 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .dates import from_gedcom
+from .dates import from_gedcom, gedcom_date_phrase
 from .issues import Issue
 from .model import Event, LifeEvent, Partnership, Person
 from .slug import natural_key, person_slug, slugify, unique_id
 from .store import load_tree
+from .textvalues import normal_type
 
 
 class GedcomError(Exception):
@@ -24,29 +25,57 @@ class Node:
     value: str = ""
     xref: str | None = None
     children: list["Node"] = field(default_factory=list)
+    pointer: bool = False  # the value names another record (`@N1@`); decided before `@@` is read as a literal `@`
 
 
 _LINE = re.compile(r"^\s*(\d+)\s+(?:(@[^@\s]+@)\s+)?(\S+)(?:\s(.*))?$")
 _CHAR = re.compile(r"^\s*1\s+CHAR\s+(\S+)", re.M | re.I)
 
 
+def _utf16_without_bom(data: bytes) -> str | None:
+    """`utf-16-le` or `utf-16-be` when the file starts with ASCII text written as UTF-16 but no BOM (every other byte
+    is NUL), else None."""
+    head = data[:32]
+    if len(head) < 4:
+        return None
+    even, odd = head[0::2], head[1::2]
+    if not any(odd) and all(even):
+        return "utf-16-le"
+    if not any(even) and all(odd):
+        return "utf-16-be"
+    return None
+
+
 def decode_gedcom(data: bytes) -> str:
-    if data.startswith(codecs.BOM_UTF8):
-        return data[len(codecs.BOM_UTF8):].decode("utf-8", errors="strict")
-    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return data.decode("utf-16")
-    head = data[:4096].decode("ascii", errors="ignore")
-    match = _CHAR.search(head)
-    charset = match.group(1).upper() if match else "UTF-8"
+    charset = "UTF-8"
     try:
+        if data.startswith(codecs.BOM_UTF8):
+            return data[len(codecs.BOM_UTF8):].decode("utf-8", errors="strict")
+        if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            charset = "UTF-16"
+            return data.decode("utf-16")
+        if _utf16_without_bom(data):
+            charset = "UTF-16"
+            return data.decode(_utf16_without_bom(data))
+        head = data[:4096].decode("ascii", errors="ignore")
+        match = _CHAR.search(head)
+        charset = match.group(1).upper() if match else "UTF-8"
         if charset in ("UTF-8", "UTF8"):
             return data.decode("utf-8")
         if charset in ("ASCII", "ANSI", "WINDOWS-1252", "CP1252", "IBM WINDOWS", "IBM-WINDOWS"):
             return data.decode("cp1252", errors="replace")
         if charset in ("UNICODE", "UTF-16"):
             return data.decode("utf-16")
+        if charset in ("ISO-8859-15", "ISO8859-15", "LATIN9", "LATIN-9"):
+            return data.decode("iso8859_15")
+        if charset in ("ISO-8859-1", "ISO8859-1", "LATIN1", "LATIN-1"):
+            # read as cp1252, which agrees on every printable Latin-1 character and turns stray 0x80-0x9F bytes into
+            # the quotes and dashes such files really meant, rather than invisible control characters
+            return data.decode("cp1252", errors="replace")
+        if charset in ("MACINTOSH", "MACROMAN", "MAC-ROMAN"):
+            return data.decode("mac_roman")
     except UnicodeDecodeError as exc:
-        raise GedcomError(f"file is not valid {charset}: {exc}") from exc
+        raise GedcomError(f"file is not valid {charset}: {exc.reason} at byte {exc.start}") from exc
     if charset == "ANSEL":
         raise GedcomError("ANSEL encoding is not supported; re-export the file as UTF-8")
     raise GedcomError(f"unsupported character set {charset!r}")
@@ -56,11 +85,12 @@ def parse_nodes(text: str) -> tuple[list[Node], list[Issue]]:
     roots: list[Node] = []
     issues: list[Issue] = []
     stack: list[Node] = []
+    joined: dict[int, tuple[Node, list[str]]] = {}  # CONT / CONC pieces by node, joined once at the end (+= is quadratic)
     for number, raw in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"), start=1):
         if not raw.strip():
             continue
         match = _LINE.match(raw)
-        if not match:
+        if not match or len(match.group(1)) > 4:  # GEDCOM levels go to 99; a longer number is not a level
             issues.append(Issue("W-GEDCOM-LINE", f"line {number}: cannot parse {raw[:40]!r}"))
             continue
         level = int(match.group(1))
@@ -78,23 +108,24 @@ def parse_nodes(text: str) -> tuple[list[Node], list[Issue]]:
         if level != parent.level + 1:
             issues.append(Issue("W-GEDCOM-LEVEL", f"line {number}: level jumps from {parent.level} to {level}"))
         upper = tag.upper()
-        if upper == "CONT":
-            parent.value += "\n" + value
-            continue
-        if upper == "CONC":
-            parent.value += value
+        if upper in ("CONT", "CONC"):
+            pieces = joined.setdefault(id(parent), (parent, [parent.value]))[1]
+            pieces.append("\n" + value if upper == "CONT" else value)
             continue
         node = Node(level, upper, value, xref)
         parent.children.append(node)
         stack.append(node)
 
-    def unescape(node: Node) -> None:  # GEDCOM writes a literal @ as @@; only after CONT / CONC lines are joined
+    for node, pieces in joined.values():
+        node.value = "".join(pieces)
+    # GEDCOM writes a literal @ as @@; read it only after CONT / CONC lines are joined. A loop, not recursion, so
+    # thousands of nested levels cannot exhaust the stack.
+    pending = list(roots)
+    while pending:
+        node = pending.pop()
+        node.pointer = _is_pointer(node.value.strip())  # before unescaping, so `@@home@@` stays text
         node.value = node.value.replace("@@", "@")
-        for child in node.children:
-            unescape(child)
-
-    for root in roots:
-        unescape(root)
+        pending.extend(node.children)
     return roots, issues
 
 
@@ -116,15 +147,18 @@ class ImportRefused(Exception):
 
 
 def _node_lines(node: Node) -> list[str]:
-    head = str(node.level)
-    if node.xref:
-        head += f" {node.xref}"
-    head += f" {node.tag}"
-    parts = node.value.split("\n") if node.value else [""]
-    lines = [head + (f" {parts[0]}" if parts[0] else "")]
-    lines += [f"{node.level + 1} CONT {part}" for part in parts[1:]]
-    for child in node.children:
-        lines += _node_lines(child)
+    lines: list[str] = []
+    pending = [node]
+    while pending:  # depth first, in written order; a loop so deep nesting cannot exhaust the stack
+        current = pending.pop()
+        head = str(current.level)
+        if current.xref:
+            head += f" {current.xref}"
+        head += f" {current.tag}"
+        parts = current.value.split("\n") if current.value else [""]
+        lines.append(head + (f" {parts[0]}" if parts[0] else ""))
+        lines += [f"{current.level + 1} CONT {part}" for part in parts[1:]]
+        pending.extend(reversed(current.children))
     return lines
 
 
@@ -136,16 +170,21 @@ def _lines(nodes: list[Node]) -> str | None:
 
 
 class Sources:
-    """The level-0 SOUR records of a file, by xref, and which of them a fact has used."""
+    """The level-0 SOUR and NOTE records of a file, by xref, and which of them a fact has used."""
 
-    def __init__(self, texts: dict[str, str] | None = None) -> None:
+    def __init__(self, texts: dict[str, str] | None = None, notes: dict[str, str] | None = None) -> None:
         self.texts = texts or {}
+        self.notes = notes or {}
         self.used: set[str] = set()
+        self.used_notes: set[str] = set()
 
     @classmethod
     def from_nodes(cls, nodes: list[Node]) -> "Sources":
         texts: dict[str, str] = {}
+        notes: dict[str, str] = {}
         for node in nodes:
+            if node.tag == "NOTE" and node.xref and node.value.strip():
+                notes.setdefault(node.xref.strip("@"), node.value)
             if node.tag != "SOUR" or not node.xref:
                 continue
             for tag in ("TITL", "ABBR", "TEXT"):
@@ -153,18 +192,34 @@ class Sources:
                 if found:
                     texts[node.xref.strip("@")] = found
                     break
-        return cls(texts)
+        return cls(texts, notes)
 
     def cite(self, node: Node) -> str | None:
         """The citation text of a `SOUR` line: a pointer resolves to its record's title; inline text is itself."""
         value = node.value.strip()
-        if _is_pointer(value):
+        if node.pointer:
             key = value.strip("@")
             if key in self.texts:
                 self.used.add(key)
                 return self.texts[key]
             return None
         return value or None
+
+    def note(self, node: Node) -> str | None:
+        """The text of a `NOTE` line: a pointer resolves to its NOTE record (Gramps writes notes that way)."""
+        if not node.pointer:
+            return node.value
+        key = node.value.strip().strip("@")
+        if key in self.notes:
+            self.used_notes.add(key)
+            return self.notes[key]
+        return None
+
+
+def _note_text(node: Node, sources: "Sources | None") -> str | None:
+    if sources is not None:
+        return sources.note(node)
+    return None if node.pointer else node.value
 
 
 def _event(node: Node, label: str, owner: str, extra: list[Node], issues: list[Issue], sources: "Sources | None" = None) -> Event:
@@ -181,19 +236,23 @@ def _event(node: Node, label: str, owner: str, extra: list[Node], issues: list[I
                 if child.children:  # a PAGE, QUAY or the like: kept, tied to the source's text
                     leftovers.append(Node(child.level, "SOUR", text, None, child.children))
                 continue
-        if child.tag == "NOTE" and child.value.strip() and not _is_pointer(child.value.strip()) and not child.children:
-            notes.append(child.value.strip())
+        text = _note_text(child, sources) if child.tag == "NOTE" else None
+        if text and text.strip() and not child.children:
+            notes.append(text.strip())
             continue
         if child.tag == "DATE" and date is None:
             value, ok = from_gedcom(child.value)
             date = value or None
+            phrase = gedcom_date_phrase(child.value) if ok else None
+            if phrase:
+                notes.append(f"Date as recorded: {phrase}")  # an interpreted date: the date, and the words it came from
             if value and not ok and label == "death":
                 # a DEAT with words for a date (Stillborn, Deceased, Bef. 1990) still says the person died
                 notes.append(f"Date as recorded: {value}")
                 date = "unknown"
                 issues.append(Issue("W-DATE-UNPARSED", f"{owner}: {label} date {value!r} kept as a note; the death is dated unknown"))
             elif value and not ok:
-                issues.append(Issue("W-DATE-UNPARSED", f"{owner}: {label} date {value!r} kept as text"))
+                issues.append(Issue("W-DATE-UNPARSED", f"{owner}: {label} date {value!r} {_unconverted(value)}"))
             if child.children:
                 leftovers.append(child)
         elif child.tag == "PLAC" and place is None:
@@ -243,9 +302,9 @@ def _end_date(node: Node, label: str, owner: str, extra: list[Node], issues: lis
             value, ok = from_gedcom(child.value)
             date = value or None
             if value and not ok:
-                issues.append(Issue("W-DATE-UNPARSED", f"{owner}: {label} date {value!r} kept as text"))
-            if child.children:
-                leftovers.append(child)
+                issues.append(Issue("W-DATE-UNPARSED", f"{owner}: {label} date {value!r} {_unconverted(value)}"))
+            if child.children or (ok and gedcom_date_phrase(child.value)):
+                leftovers.append(child)  # an end has no note: the words of an interpreted date are kept here
         else:
             leftovers.append(child)
     if leftovers:
@@ -253,21 +312,66 @@ def _end_date(node: Node, label: str, owner: str, extra: list[Node], issues: lis
     return date or "unknown"
 
 
-def _fam_partnership(rel: dict, other: str) -> Partnership | None:
-    if "marr" in rel or "div" in rel or "anul" in rel:
-        start = rel.get("marr")
-        entry = Partnership(other, "marriage", start.date if start else None, place=start.place if start else None)
-        if start:
-            entry.note, entry.cite = start.extra.get("note"), list(start.extra.get("cite", []))
-        if "div" in rel:
-            entry.end, entry.end_reason = rel["div"], "divorce"
-        elif "anul" in rel:
-            entry.end, entry.end_reason = rel["anul"], "annulment"
-        return entry
+def _unconverted(value: str) -> str:
+    """How a W-DATE-UNPARSED warning ends: a date in another calendar is said to be one."""
+    return "is not in the Gregorian calendar; kept as text" if "@#D" in value.upper() else "kept as text"
+
+
+def _typed_even(node: Node) -> tuple[str, Node] | None:
+    """An `EVEN` with one plain `TYPE` line: (the type as written, the TYPE node); None for anything else."""
+    types = [c for c in node.children if c.tag == "TYPE"]
+    if node.tag != "EVEN" or len(types) != 1 or types[0].children or not types[0].value.strip():
+        return None
+    return " ".join(types[0].value.split()), types[0]
+
+
+def _map_typed(node: Node, extra: list[Node], mapper, *args):
+    """`mapper(node, *args)` (`_event` or `_end_date`, which set leftovers aside in `extra`); for an EVEN, without its
+    TYPE line, and a block of leftovers it sets aside gets the TYPE back, so it still says what kind of event it was."""
+    typed = _typed_even(node)
+    if typed is None:
+        return mapper(node, *args)
+    type_node = typed[1]
+    before = len(extra)
+    result = mapper(Node(node.level, node.tag, node.value, node.xref, [c for c in node.children if c is not type_node]), *args)
+    if len(extra) > before and extra[-1].tag == "EVEN":
+        extra[-1].children.insert(0, type_node)
+        # Written back as `_EVEN`, so the next import does not read the leftovers as an event of their own.
+        extra[-1].tag = "_EVEN"
+    return result
+
+
+# Family events that begin or end a partnership, in the order a FAM's events are read: the first beginning and the
+# first ending become the partnership; `EVEN` lines name theirs by their TYPE (as export writes them).
+_FAM_BEGIN = {"MARR": "marriage", "civil-union": "civil-union", "partnership": "partnership"}
+_FAM_END = {"DIV": "divorce", "ANUL": "annulment", "separation": "separation", "end": None}
+_FAM_ORDER = (*_FAM_BEGIN, *_FAM_END, "ENGA")
+_FAM_TYPED = {"marriage": "MARR", "engagement": "ENGA", "divorce": "DIV", "annulment": "ANUL", **{k: k for k in _FAM_ORDER if k.islower()}}
+
+
+def _fam_partnerships(rel: dict, other: str) -> list[Partnership]:
+    out: list[Partnership] = []
+    ending_is_the_engagements = "enga" in rel and "begin" not in rel and "end" in rel  # a broken engagement
     if "enga" in rel:
         engaged = rel["enga"]
-        return Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"), cite=list(engaged.extra.get("cite", [])))
-    return None
+        entry = Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"), cite=list(engaged.extra.get("cite", [])))
+        if ending_is_the_engagements:
+            entry.end_reason, entry.end = rel["end"]
+        out.append(entry)
+    if ending_is_the_engagements:
+        return out
+    if "begin" in rel or "end" in rel:
+        kind, start = rel.get("begin", (None, None))
+        reason, end = rel.get("end", (None, None))
+        if kind is None:  # only an ending: a divorce or annulment ends a marriage; anything else a partnership
+            kind = "marriage" if reason in ("divorce", "annulment") else "partnership"
+        entry = Partnership(other, kind, start.date if start else None, place=start.place if start else None)
+        if start:
+            entry.note, entry.cite = start.extra.get("note"), list(start.extra.get("cite", []))
+        if "end" in rel:
+            entry.end, entry.end_reason = end, reason
+        out.append(entry)
+    return out
 
 
 def _parse_name(node: Node, extra: list[Node]) -> tuple[str | None, str | None, dict]:
@@ -308,8 +412,11 @@ def _other_name(node: Node, extra: list[Node]) -> str | None:
     return text
 
 
+_POINTER = re.compile(r"^@[^@]+@$")
+
+
 def _is_pointer(value: str) -> bool:
-    return value.startswith("@") and value.endswith("@")
+    return bool(_POINTER.match(value))
 
 
 @dataclass
@@ -338,7 +445,7 @@ def _adoption_family(node: Node) -> tuple[Node, str | None, str | None]:
     is set aside with it.
     """
     for sub in node.children:
-        if sub.tag == "FAMC" and _is_pointer(sub.value.strip()):
+        if sub.tag == "FAMC" and sub.pointer:
             says = [g.value.strip().upper() for g in sub.children if g.tag == "ADOP" and not g.children]
             if len(says) == len(sub.children) <= 1 and all(s in ("BOTH", "HUSB", "WIFE") for s in says):
                 rest = [c for c in node.children if c is not sub]
@@ -384,15 +491,20 @@ def _person_from(node: Node, issues: list[Issue], sources: Sources | None = None
         elif tag == "DEAT" and "DEAT" not in seen:
             seen.add("DEAT")
             death = _event(child, "death", xref, extra, issues, sources)
+        elif tag == "EVEN" and _typed_even(child):
+            kind = _typed_even(child)[0]
+            happened = _map_typed(child, extra, _event, kind, xref, extra, issues, sources)
+            text = child.value.strip()
+            life_events.append(
+                LifeEvent(type=kind, date=happened.date, place=happened.place, value=text if text and text.upper() != "Y" else None,
+                          note=happened.extra.get("note"), cite=list(happened.extra.get("cite", [])))
+            )
         elif tag in _EVENT_TAGS:
             if tag == "ADOP":
                 child, found_family, found_by = _adoption_family(child)
                 if found_family and not adop_famc:
                     adop_famc, adop_by = found_family, found_by
             kind, takes_value = _EVENT_TAGS[tag]
-            if any(sub.tag == "DATE" and sub.value.strip() and not from_gedcom(sub.value)[1] for sub in child.children):
-                extra.append(child)  # a date cronicl cannot convert stays exactly as written, in gedcom_extra
-                continue
             happened = _event(child, kind, xref, extra, issues, sources)
             text = child.value.strip()
             life_events.append(
@@ -409,8 +521,8 @@ def _person_from(node: Node, issues: list[Issue], sources: Sources | None = None
             famc.append(child)
         elif tag == "FAMS":
             continue  # derived from the FAM records
-        elif tag == "NOTE" and child.value and not _is_pointer(child.value.strip()):
-            notes.append(child.value)
+        elif tag == "NOTE" and _note_text(child, sources):
+            notes.append(_note_text(child, sources))
             if child.children:
                 extra.append(child)  # e.g. 2 SOUR under the note
         else:
@@ -456,12 +568,19 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
     skipped: dict[str, int] = {}
     indi_nodes: list[Node] = []
     fam_nodes: list[Node] = []
+    seen: set[tuple[str, str]] = set()
     for node in nodes:
-        if node.tag == "INDI" and node.xref:
+        if node.tag in ("INDI", "FAM") and node.xref and (node.tag, node.xref) in seen:
+            # A second record with the same reference would overwrite the first and take over its links: keep the first.
+            issues.append(Issue("W-GEDCOM-DUPLICATE-XREF", f"{node.xref.strip('@')}: a second {node.tag} record with this reference; kept the first, skipped this one"))
+            skipped[node.tag] = skipped.get(node.tag, 0) + 1
+        elif node.tag == "INDI" and node.xref:
+            seen.add((node.tag, node.xref))
             indi_nodes.append(node)
         elif node.tag == "FAM" and node.xref:
+            seen.add((node.tag, node.xref))
             fam_nodes.append(node)
-        elif node.tag == "SOUR" and node.xref:
+        elif node.tag in ("SOUR", "NOTE") and node.xref:
             continue  # counted below, once we know which ones a fact used
         else:
             skipped[node.tag] = skipped.get(node.tag, 0) + 1
@@ -502,11 +621,18 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
         roles: dict[str, str] = {}
         chil: list[str] = []
         rel_nodes: dict[str, list[Node]] = {}
+        # A repeated role is a second partner only when the other role names nobody (two HUSB: a couple of two men).
+        roles_named = {c.tag for c in node.children if c.tag in ("HUSB", "WIFE") and c.value.strip().strip("@") in id_by_xref}
         for child in node.children:
             tag = child.tag
             if tag in ("HUSB", "WIFE"):
                 target = child.value.strip().strip("@")
-                if target in id_by_xref:
+                repeat_is_partner = len(roles_named) == 1 and len(partners) < 2 and id_by_xref.get(target) not in partners
+                if target in id_by_xref and tag in roles and not repeat_is_partner:
+                    # a family is one couple: the first HUSB and the first WIFE; another is set aside, never a third parent
+                    issues.append(Issue("W-GEDCOM-EXTRA-PARTNER", f"{xref}: a second {tag} {child.value.strip()!r}; kept {tag} {person_by_id[roles[tag]].gedcom_id}, set this one aside"))
+                    extra.append(child)
+                elif target in id_by_xref:
                     if id_by_xref[target] not in partners:
                         partners.append(id_by_xref[target])
                         roles.setdefault(tag, id_by_xref[target])
@@ -522,34 +648,35 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
                     extra.append(child)
             elif tag in ("MARR", "ENGA", "DIV", "ANUL"):
                 rel_nodes.setdefault(tag, []).append(child)
+            elif _typed_even(child) and normal_type(_typed_even(child)[0]) in _FAM_TYPED and child.value.strip().upper() in ("", "Y"):
+                rel_nodes.setdefault(_FAM_TYPED[normal_type(_typed_even(child)[0])], []).append(child)
             else:
                 extra.append(child)
         rel: dict = {}
-        for tag in ("MARR", "DIV", "ANUL", "ENGA"):
-            # Only a node that asserts the event (payload Y, a DATE or a PLAC) can become a partnership field;
-            # a bare tag, `N` and a NOTE-only node stay verbatim in `extra`. The first asserting node of a kind wins.
+        for tag in _FAM_ORDER:
+            # Only a node that asserts the event (payload Y, a DATE or a PLAC; for an EVEN its TYPE) can become a
+            # partnership field; a bare tag, `N` and a NOTE-only node stay verbatim in `extra`. The first beginning
+            # and the first ending win; an engagement is kept beside a beginning, or on its own.
             asserting = []
-            for found in rel_nodes.get(tag, []):
-                if len(partners) >= 2 and _asserts_event(found):
+            # a real MARR, DIV ... comes before an EVEN of the same type; and an EVEN named after one of those tags
+            # asserts it only the way the tag would (Y, a DATE or a PLAC), not by its TYPE alone
+            for found in sorted(rel_nodes.get(tag, []), key=lambda n: n.tag == "EVEN"):
+                if len(partners) >= 2 and (_asserts_event(found) or (found.tag == "EVEN" and tag.islower())):
                     asserting.append(found)
                 else:
                     extra.append(found)
             for index, found in enumerate(asserting):
-                if index > 0:
-                    extra.append(found)  # repeats
-                elif tag == "MARR":
-                    rel["marr"] = _event(found, "marriage", xref, extra, issues, sources)
-                elif tag == "DIV":
-                    rel["div"] = _end_date(found, "divorce", xref, extra, issues)
-                elif tag == "ANUL":
-                    if "div" in rel:
-                        extra.append(found)
-                    else:
-                        rel["anul"] = _end_date(found, "annulment", xref, extra, issues)
-                elif "marr" in rel or "div" in rel or "anul" in rel:  # ENGA: only when it becomes the result
-                    extra.append(found)
+                if index > 0 or ("begin" if tag in _FAM_BEGIN else "end" if tag in _FAM_END else "enga") in rel:
+                    extra.append(found)  # repeats, and a second beginning or ending
+                elif tag in _FAM_BEGIN:
+                    kind = _FAM_BEGIN[tag]
+                    rel["begin"] = (kind, _map_typed(found, extra, _event, kind, xref, extra, issues, sources))
+                elif tag in _FAM_END:
+                    rel["end"] = (_FAM_END[tag], _map_typed(found, extra, _end_date, _FAM_END[tag] or "end", xref, extra, issues))
+                elif "end" in rel and "begin" not in rel and rel["end"][0] in ("divorce", "annulment"):
+                    extra.append(found)  # ENGA beside a lone divorce or annulment: that ending is of a marriage
                 else:
-                    rel["enga"] = _event(found, "engagement", xref, extra, issues, sources)
+                    rel["enga"] = _map_typed(found, extra, _event, "engagement", xref, extra, issues, sources)
         fam_order.append(xref)
         fam_partners[xref] = partners
         fam_roles[xref] = roles
@@ -579,6 +706,7 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
                 Issue("W-PEDI-UNMAPPED", f"{person.gedcom_id}: FAMC {famc} is a foster or sealing link, not a birth or adoptive one; not linked, kept in gedcom-extra")
             )
 
+    linked_by_chil: dict[str, str] = {}  # child -> the family whose CHIL line set their parents
     for xref in fam_order:
         partners = fam_partners[xref]
         for child_xref in fam_children[xref]:
@@ -586,8 +714,14 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
             if child is None:
                 continue
             every = child_links[child_xref].every
-            if not every:
+            if not every and child_xref in linked_by_chil:
                 if partners:
+                    issues.append(
+                        Issue("W-CHIL-CONFLICT", f"{child_xref}: CHIL of {xref} too, without a FAMC; kept the first family, {linked_by_chil[child_xref]}")
+                    )
+            elif not every:
+                if partners:
+                    linked_by_chil[child_xref] = xref
                     child.parents = list(partners)
                     issues.append(
                         Issue(
@@ -603,9 +737,9 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
     for xref in fam_order:
         partners = fam_partners[xref]
         owner = person_by_id[min(partners)] if partners else None
-        partnership = _fam_partnership(fam_rel[xref], max(partners)) if len(partners) >= 2 else None
-        if partnership is not None and owner is not None:
-            owner.partnerships.append(partnership)
+        found = _fam_partnerships(fam_rel[xref], max(partners)) if len(partners) >= 2 else []
+        if found and owner is not None:
+            owner.partnerships.extend(found)
         elif len(partners) >= 2 and owner is not None and not fam_children[xref]:
             owner.spouse.append(max(partners))
         extra_nodes = fam_extra[xref]
@@ -622,23 +756,41 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
             else:
                 target.gedcom_extra = "\n".join(filter(None, [target.gedcom_extra, block]))
 
-    for node in nodes:  # source records no fact used are set aside, as before
-        if node.tag == "SOUR" and node.xref and node.xref.strip("@") not in sources.used:
-            skipped["SOUR"] = skipped.get("SOUR", 0) + 1
+    for node in nodes:  # source and note records no fact used are set aside, as before
+        used = {"SOUR": sources.used, "NOTE": sources.used_notes}.get(node.tag)
+        if used is not None and node.xref and node.xref.strip("@") not in used:
+            skipped[node.tag] = skipped.get(node.tag, 0) + 1
     return ImportResult(people=people, families=len(fam_nodes), issues=issues, skipped=skipped)
+
+
+def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str | None:
+    """Why writing this import into `data_dir` would be refused, or None when it is safe. The dry run says it too."""
+    data_dir = Path(data_dir)
+    if not source.strip():
+        return "the file is empty"
+    if not result.people and not (re.search(rb"(?m)^\s*0 HEAD\b", source) and re.search(rb"(?m)^\s*0 TRLR\b", source)):
+        return "the file has no people in it; is it a GEDCOM file?"
+    if not data_dir.is_dir():
+        return f"{data_dir} is not a folder; run `cronicl init` there first"
+    if (data_dir / "family").is_dir():
+        return "this family is split over a family/ folder; import into an empty family.yml instead"
+    existing, load_issues = load_tree(data_dir)
+    if existing.people:
+        return "the family already has people; import into an empty family (re-import is not supported)"
+    broken = next((i for i in load_issues if i.code == "E-BAD-FAMILY"), None)
+    if broken is not None:  # an unreadable family.yml reads as empty; appending to it would bury the problem
+        return f"family.yml cannot be read ({broken.message}); fix it or move it away first"
+    return None
 
 
 def write_import_family(result: ImportResult, data_dir: Path, source: bytes, source_name: str) -> dict:
     """Write the imported people and couples as family.yml, keep the source in archive/, set leftovers aside."""
     from . import emit
-    from .family import has_family
 
     data_dir = Path(data_dir)
-    if (data_dir / "family").is_dir():
-        raise ImportRefused("this family is split over a family/ folder; import into an empty family.yml instead")
-    existing, _ = load_tree(data_dir)
-    if existing.people:
-        raise ImportRefused("the family already has people; import into an empty family (re-import is not supported)")
+    refusal = import_refusal(result, data_dir, source)
+    if refusal:
+        raise ImportRefused(refusal)
     specs = []
     couples: dict[tuple[str, str], list] = {}
     for person in result.people:
@@ -661,8 +813,15 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
             lines += emit._bio(text, indent="", key=pid)
         (data_dir / "archive").mkdir(parents=True, exist_ok=True)
         (data_dir / "archive" / "gedcom-extra.yml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    old_extra = data_dir / "archive" / "gedcom-extra.yml"
+    kept_extra = None
+    if not leftovers and old_extra.exists():
+        # left by an earlier import: export would graft it onto these people, so it moves aside rather than vanishes
+        kept_extra = old_extra.with_name(old_extra.name + ".bak")
+        old_extra.replace(kept_extra)
     digest = hashlib.sha256(source).hexdigest()[:8]
     archive = data_dir / "archive" / f"{Path(source_name).stem}-{digest}.ged"
     archive.parent.mkdir(parents=True, exist_ok=True)
     archive.write_bytes(source)
-    return {"people": len(result.people), "families": result.families, "archive": str(archive)}
+    return {"people": len(result.people), "families": result.families, "archive": str(archive),
+            "moved_extra": str(kept_extra) if kept_extra else None}
