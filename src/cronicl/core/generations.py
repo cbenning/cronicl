@@ -1,8 +1,10 @@
 """Generation numbering for a family, and the check that one exists (shared by layout and `check`)."""
 from __future__ import annotations
 
+from collections import deque
+
 from .model import Tree
-from .relations import build_relations  # noqa: F401  (used by _couples_and_kids)
+from .relations import Relations, build_relations
 
 class LayoutError(Exception):
     """The tree cannot be laid out (for example, it contains an ancestry cycle)."""
@@ -17,52 +19,78 @@ def _sibling_groups(unions, kids) -> dict[str, list[str]]:
     return {pid: sorted(children) for pid, children in sorted(by_parent.items()) if len(children) > 1}
 
 
-def _generation_pass(gen, unions, kids, siblings) -> set[str]:
-    """One relaxation pass; returns the couples (or sibling groups) that moved."""
-    moved: set[str] = set()
-    for uid in sorted(unions):
-        members = unions[uid]
-        row = max(gen[p] for p in members)
-        for pid in members:
-            if gen[pid] != row:
-                gen[pid] = row
-                moved.add(uid)
-        for kid in kids[uid]:
-            if gen[kid] < row + 1:
-                gen[kid] = row + 1
-                moved.add(uid)
-    for parent, children in siblings.items():
-        deepest = max(gen[c] for c in children)
-        for child in children:
-            if gen[child] != deepest:
-                gen[child] = deepest
-                moved.add(f"children of {parent}")
-    return moved
-
-
 def _settle(people, unions, kids, siblings) -> tuple[dict[str, int] | None, set[str]]:
-    """Generation rows with the given sibling groups; (None, the couples that kept moving) when they never settle."""
-    gen = {pid: 0 for pid in people}
-    for _ in range(len(people) + len(unions) + 2):
-        if not _generation_pass(gen, unions, kids, siblings):
-            return gen, set()
-    involved: set[str] = set()
-    for _ in range(len(unions) + 2):
-        involved |= _generation_pass(gen, unions, kids, siblings)
-    return None, involved
+    """The lowest rows that keep spouses and each sibling group on one row and every child below its parents.
+
+    People who must share a row are merged into one group (union-find), and each couple's children must sit below
+    the couple's group. Walking the groups in topological order gives each one the longest chain of parents above it,
+    which is the row. A loop among the groups means no rows exist: (None, the couples whose partners sit on the loop).
+    """
+    root = {pid: pid for pid in people}
+
+    def find(pid: str) -> str:
+        while root[pid] != pid:
+            root[pid] = root[root[pid]]
+            pid = root[pid]
+        return pid
+
+    for group in [*unions.values(), *siblings.values()]:
+        first = find(group[0])
+        for pid in group[1:]:
+            other = find(pid)
+            if other != first:
+                root[other] = first
+
+    below: dict[str, set[str]] = {}
+    for uid, members in unions.items():
+        top = find(members[0])
+        below.setdefault(top, set()).update(find(kid) for kid in kids[uid])
+    groups = {find(pid) for pid in people}
+    waiting = {g: 0 for g in groups}
+    for children in below.values():
+        for child in children:
+            waiting[child] += 1
+    row = {g: 0 for g in groups}
+    ready = deque(g for g in groups if not waiting[g])
+    while ready:
+        group = ready.popleft()
+        for child in below.get(group, ()):
+            row[child] = max(row[child], row[group] + 1)
+            waiting[child] -= 1
+            if not waiting[child]:
+                ready.append(child)
+    stuck = {g for g in groups if waiting[g]}
+    if not stuck:
+        return {pid: row[find(pid)] for pid in people}, set()
+    # what is left is the loops and everything below them; peel off the groups that lead to no loop
+    leads = {g: sum(1 for c in below.get(g, ()) if c in stuck) for g in stuck}
+    above: dict[str, list[str]] = {}
+    for g in stuck:
+        for child in below.get(g, ()):
+            if child in stuck:
+                above.setdefault(child, []).append(g)
+    ends = deque(g for g in stuck if not leads[g])
+    while ends:
+        group = ends.popleft()
+        stuck.discard(group)
+        for parent in above.get(group, ()):
+            leads[parent] -= 1
+            if not leads[parent] and parent in stuck:
+                ends.append(parent)
+    return None, {uid for uid, members in unions.items() if find(members[0]) in stuck}
 
 
 def _generations(people, unions, kids) -> dict[str, int]:
     """Row numbers: spouses share a row, children sit below their parents, and siblings share a row when they can.
 
     A marriage inside the family (an uncle and a niece) cannot also keep every sibling group on one row, so when the
-    strict rules never settle the sibling rule is given up and the people are drawn by their couples and parents alone.
-    A person marrying their own ancestor or descendant still cannot be drawn and is reported.
+    strict rules cannot all hold the sibling rule is given up and the people are drawn by their couples and parents
+    alone. A person marrying their own ancestor or descendant still cannot be drawn and is reported.
     """
-    gen, involved = _settle(people, unions, kids, _sibling_groups(unions, kids))
+    gen, _ = _settle(people, unions, kids, _sibling_groups(unions, kids))
     if gen is not None:
         return gen
-    relaxed, _ = _settle(people, unions, kids, {})
+    relaxed, involved = _settle(people, unions, kids, {})
     if relaxed is not None:
         return relaxed
     raise LayoutError(
@@ -71,20 +99,21 @@ def _generations(people, unions, kids) -> dict[str, int]:
     )
 
 
-def _couples_and_kids(tree: Tree):
-    relations = build_relations(tree)
+def _couples_and_kids(tree: Tree, relations: Relations | None = None):
+    relations = relations or build_relations(tree)
     unions = {cid: list(couple.partners) for cid, couple in sorted(relations.couples.items())}
     kids = {cid: list(relations.kids.get(cid, [])) for cid in unions}
     return relations, unions, kids
 
 
-def generation_conflict(tree: Tree) -> str | None:
-    """Return a description of why generations cannot be assigned, or None if they can."""
-    _, unions, kids = _couples_and_kids(tree)
+def generation_conflict(tree: Tree, relations: Relations | None = None) -> str | None:
+    """Return a description of why generations cannot be assigned, or None if they can.
+
+    Pass `relations` when they are already built for `tree`, to save building them again.
+    """
+    _, unions, kids = _couples_and_kids(tree, relations)
     try:
         _generations(sorted(tree.people), unions, kids)
     except LayoutError as exc:
         return str(exc)
     return None
-
-

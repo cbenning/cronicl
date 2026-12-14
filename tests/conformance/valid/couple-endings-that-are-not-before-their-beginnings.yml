@@ -1,0 +1,34 @@
+a:
+  name: {given: A}
+b:
+  name: {given: B}
+c:
+  name: {given: C}
+d:
+  name: {given: D}
+e:
+  name: {given: E}
+f:
+  name: {given: F}
+g:
+  name: {given: G}
+h:
+  name: {given: H}
+a + b:
+  events:
+    - {type: divorce, date: 1905}
+    - {type: marriage}
+c + d:
+  events:
+    - {type: marriage, date: 1950-06}
+    - {type: divorce, date: 1950}
+e + f:
+  events:
+    - {type: marriage, date: BEF 1950}
+    - {type: divorce, date: 1948}
+g + h:
+  events:
+    - {type: engagement, date: 1949}
+    - {type: marriage, date: 1950}
+    - {type: separation, date: 1960}
+    - {type: divorce, date: 1965}

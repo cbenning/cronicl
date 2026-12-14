@@ -203,11 +203,13 @@ def partnerships_from_events(entries, other: str) -> list[Partnership]:
     """A couple's events (mappings with type, date, place, note, cite) as the Partnerships the model carries.
 
     Events are taken in date order (undated ones keep their written place). A beginning event starts a partnership; an
-    ending event closes the latest open one, or makes a partnership of its own when nothing is open. Types are read in
-    any case, with spaces or underscores as hyphens; types that begin or end nothing (a residence) are not read here.
+    ending event closes the latest open one, or makes a partnership of its own when nothing is open; a divorce or
+    annulment straight after a separation ends the separated one. Types are read in any case, with spaces or
+    underscores as hyphens; types that begin or end nothing (a residence) are not read here.
     """
     entries = [e for e in entries if normal_type(e.get("type")) in BEGIN + END]
     partnerships: list[Partnership] = []
+    separated: Partnership | None = None  # what the event just read ended by separation, if it did
     for entry in _in_date_order(entries):
         kind, date = normal_type(entry.get("type")), _text(entry.get("date"))
         if kind in BEGIN:
@@ -215,11 +217,12 @@ def partnerships_from_events(entries, other: str) -> list[Partnership]:
                 Partnership(with_id=other, distinct=True, type=kind, start=date, place=_text(entry.get("place")), note=_text(entry.get("note")),
                             cite=_texts(entry.get("cite")))
             )
+            separated = None
             continue
         open_ones = [p for p in partnerships if p.end is None]
         target = open_ones[-1] if open_ones else None
-        if target is None and partnerships and partnerships[-1].end_reason == "separation" and kind in ("divorce", "annulment"):
-            target = partnerships[-1]  # separated, then divorced: the same partnership, ended for its final reason
+        if separated is not None and kind in ("divorce", "annulment"):
+            target = separated  # separated, then divorced: the same partnership, ended for its final reason
         if target is None:
             target = Partnership(with_id=other, distinct=True)
             partnerships.append(target)
@@ -228,6 +231,7 @@ def partnerships_from_events(entries, other: str) -> list[Partnership]:
         target.place = target.place or (None if target.start else _text(entry.get("place")))
         target.note = target.note or _text(entry.get("note"))
         target.cite = target.cite or _texts(entry.get("cite"))
+        separated = target if kind == "separation" else None
     return partnerships
 
 

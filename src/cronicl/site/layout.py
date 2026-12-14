@@ -3,7 +3,6 @@ from __future__ import annotations
 from ..core.generations import (  # noqa: F401
     LayoutError,
     _couples_and_kids,
-    _generation_pass,
     _generations,
     _sibling_groups,
     generation_conflict,
