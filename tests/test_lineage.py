@@ -70,7 +70,7 @@ def test_descendant_outline_lists_each_person_once_under_pedigree_collapse(make_
     assert len(full) == len(set(full)) == 14  # a1..a7 and b1..b7, each expanded once
     assert count_people(outline) == 14
     stubs = [n for n in nodes if n.get("repeat")]
-    assert stubs and all(n["children"] == [] and n["note"] == "see above" for n in stubs)
+    assert stubs and all(n["children"] == [] and n["note"] == "listed elsewhere" for n in stubs)
     assert len(nodes) <= 2 * 14  # each person at most once in full and once per extra parent couple as a stub
 
 
@@ -89,3 +89,38 @@ def test_outlines_stop_after_the_generation_cap(make_tree):
     up = ancestor_outline(tree, rel, "a39")
     assert count_people(down) == count_people(up) == 2 * MAX_GENERATIONS
     assert count_people(descendant_outline(tree, rel, "a0", generations=3)) == 6
+
+
+def uneven(direction):
+    """`x` is two steps from `r` by way of `young` and twelve by way of `old`; five more people lie beyond `x`."""
+    long_way = ["old", *(f"c{i}" for i in range(2, 12)), "x"]  # twelve steps
+    beyond = ["x", *(f"x{i}" for i in range(1, 6))]
+    if direction == "down":  # r -> old -> c2 .. c11 -> x -> x1 .. x5, and r -> young -> x
+        out = [{"id": "r", "given": "R"}, {"id": "young", "given": "Young", "parents": ["r"]}]
+        out += [{"id": pid, "given": pid, "parents": [prev]} for pid, prev in zip(long_way[:-1], ["r", *long_way])]
+        out += [{"id": "x", "given": "X", "parents": ["c11", "young"]}]
+        return out + [{"id": pid, "given": pid, "parents": [prev]} for pid, prev in zip(beyond[1:], beyond)]
+    out = [{"id": "r", "given": "R", "parents": ["old", "young"]}, {"id": "young", "given": "Young", "parents": ["x"]}]  # up: the same, reversed
+    out += [{"id": pid, "given": pid, "parents": [nxt]} for pid, nxt in zip(long_way[:-1], long_way[1:])]
+    return out + [{"id": pid, "given": pid, "parents": [nxt]} for pid, nxt in zip(beyond[:-1], beyond[1:])] + [{"id": "x5", "given": "x5"}]
+
+
+def test_a_person_reached_by_a_long_and_a_short_path_is_listed_in_full_at_the_short_one(make_tree):
+    tree = make_tree(uneven("down"))
+    rel = build_relations(tree)
+    outline = descendant_outline(tree, rel, "r")
+    full = {n["id"] for n in all_nodes(outline) if not n.get("repeat")}
+    assert full == {"old", "young", "x", *(f"c{i}" for i in range(2, 12)), *(f"x{i}" for i in range(1, 6))}
+    assert count_people(outline) == len(full) == 18
+    [x] = [n for n in all_nodes(outline) if n["id"] == "x" and not n.get("repeat")]
+    assert [c["id"] for c in x["children"]] == ["x1"]  # the people beyond x are not lost to the cap
+    assert {n["id"] for n in all_nodes(outline) if n.get("repeat")} == {"x"}  # the long path ends in a stub
+
+
+def test_ancestors_reached_by_a_long_and_a_short_path_are_listed_in_full_at_the_short_one(make_tree):
+    tree = make_tree(uneven("up"))
+    rel = build_relations(tree)
+    outline = ancestor_outline(tree, rel, "r")
+    full = {n["id"] for n in all_nodes(outline) if not n.get("repeat")}
+    assert full == {"old", "young", "x", *(f"c{i}" for i in range(2, 12)), *(f"x{i}" for i in range(1, 6))}
+    assert count_people(outline) == 18

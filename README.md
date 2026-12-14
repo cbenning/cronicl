@@ -201,9 +201,10 @@ The viewer has two modes on the tree page, **Everyone** and **This person's line
   in Guelph. Died 2021, aged 80."), the biography as prose, one Family block (parents, partners, children,
   and siblings as a compact row), one dated timeline with ages (relatives' events muted), and collapsible
   Ancestors and Descendants lists (up to twelve generations; someone who appears twice, as in a cousin marriage,
-  is listed in full once and marked "see above" after that, and the counts are of different people). Empty parts
-  are left out. The side panel shows the same life sentence and relatives. Warm neutral colours, serif names and headings, and automatic dark mode are used
-  throughout; no web fonts are loaded.
+  is listed in full once, under whoever reaches them in the fewest steps, and shown as a short "listed elsewhere" stub
+  under anyone else; the counts are of different people). Empty parts are left out.
+  The side panel shows the same life sentence and relatives. Warm neutral colours, serif names and headings, and
+  automatic dark mode are used throughout; no web fonts are loaded.
 - **Adopted children:** a child with `adoptive-parents` hangs under the adoptive couple by a dotted line. Their page lists
   the adoptive parents under "Parents" (marked "adoptive parent") and any known birth parents under "Birth parents".
   A birth parent's page lists the child under "Children raised by others".

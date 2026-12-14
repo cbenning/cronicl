@@ -215,7 +215,7 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
     facts = [
         {
             "label": fact_label(entry.type),
-            "text": ", ".join(part for part in (entry.value, entry.place, entry.date or entry.start) if part),
+            "text": ", ".join(part for part in (entry.value, entry.place, format_date(entry.date or entry.start)) if part),
             "note": entry.note,
             "cite": list(entry.cite),
         }
