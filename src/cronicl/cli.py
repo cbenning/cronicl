@@ -147,6 +147,8 @@ def cmd_import(args) -> int:
         return 0
     summary = write_import_family(result, Path(args.dir), data, source.name)
     print(f"wrote {summary['people']} people; archived source at {summary['archive']}")
+    if summary.get("moved_extra"):
+        print(f"the lines an earlier import set aside no longer match these people; moved to {summary['moved_extra']}")
     return 0
 
 

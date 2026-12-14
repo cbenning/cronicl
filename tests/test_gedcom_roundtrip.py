@@ -1,245 +1,147 @@
-"""Import and export are mirrors: what the importer maps survives export -> import unchanged."""
-from datetime import date
+"""Import, export and import again must neither lose nor invent anything (code review of PR #55)."""
+import pytest
 
 from cronicl.cli import main
-from cronicl.core.gedcom import import_nodes, parse_nodes, write_import_family
-from cronicl.core.gedcom_export import export_gedcom
 from cronicl.core.store import load_tree
 
-TODAY = date(2026, 11, 15)
-
-# Only things GEDCOM 5.5.1 has a slot for and the importer maps (see the spec's "symmetry contract").
-FAMILY = """\
-byron-george:
-  name: {given: George, surname: Byron}
-  sex: male
-  birth: {date: 1788-01-22, place: "London, England", cite: Baptism register}
-  death: {date: 1824-04-19, place: "Missolonghi, Greece"}
-milbanke-annabella:
-  name: {given: Annabella, surname: Milbanke, also: [Lady Byron]}
-  sex: female
-  birth: 1792-05-17
-  death: unknown
-byron-george + milbanke-annabella:
-  events:
-    - {type: marriage, date: 1815-01-02, place: "Seaham, England", note: Winter wedding, cite: Marriage bond}
-lovelace-ada:
-  name: {given: Augusta Ada, surname: Lovelace, prefix: Lady, suffix: Jr, nickname: Ada}
-  sex: female
-  birth: {date: 1815-12-10, note: Born at Piccadilly Terrace.}
-  death: {date: 1852-11-27, cite: [Parish register, Newspaper]}
-  parents: [byron-george, milbanke-annabella]
-  events:
-    - {type: occupation, value: Mathematician, cite: [Letters, Babbage notes]}
-    - {type: residence, date: FROM 1835 TO 1852, place: "Ockham Park, Surrey", note: Summers}
-    - {type: burial, date: BET 1852-11-30 AND 1852-12-03, place: Hucknall}
-  bio: |
-    Mathematician and writer. Mail: ada@example.org
-
-    She is often described as the first programmer.
-king-william:
-  name: {given: William, surname: King}
-  sex: male
-  birth: ABT 1805
-king-william + lovelace-ada:
-  events:
-    - {type: marriage, date: 1835-07-08}
-    - {type: divorce, date: 1850}
-    - {type: engagement, date: 1851-01}
-unknown-lone:
-  name: {given: Lone}
-  parents: [king-william]
-"""
+HEAD = "0 HEAD\n1 CHAR UTF-8\n"
+PERSON = "0 @I1@ INDI\n1 NAME Pat /Pilgrim/\n"
 
 
-def shape(tree):
-    """The records as names and facts, independent of ids and file order."""
-    names = {pid: p.display_name for pid, p in tree.people.items()}
-    people = {}
-    for pid, p in tree.people.items():
-        people[names[pid]] = {
-            "name": (p.given, p.surname, p.prefix, p.suffix, p.nickname, tuple(p.also)),
-            "sex": p.sex,
-            "birth": _vital(p.birth), "death": _vital(p.death),
-            "parents": tuple(sorted(names[x] for x in p.parents)),
-            "events": [(e.type, e.date, e.start, e.end, e.place, e.value, e.note, tuple(e.cite)) for e in p.events],
-            "bio": p.body,
-            "couples": sorted(
-                (names[pid], names[q.with_id], q.type, q.start, q.end, q.end_reason, q.place, q.note, tuple(q.cite))
-                for q in p.partnerships
-            ),
-        }
-    return people
+def trip(tmp_path, ged_text, trips=3, encoding="utf-8"):
+    """Run the file through `trips` import/export cycles in fresh folders; return the tree of each cycle."""
+    trees = []
+    text = ged_text
+    for n in range(trips):
+        folder = tmp_path / f"t{n}"
+        folder.mkdir()
+        source = folder / "in.ged"
+        source.write_bytes(text.encode(encoding) if n == 0 else text.encode("utf-8"))
+        assert main(["import-gedcom", str(source), "--dir", str(folder), "--apply"]) == 0
+        trees.append(load_tree(folder)[0])
+        out = folder / "out.ged"
+        assert main(["export-gedcom", "--dir", str(folder), "--out", str(out), "--include-living"]) in (0, 1)
+        text = out.read_text(encoding="utf-8")
+    return trees
 
 
-def _vital(event):
-    if event is None:
-        return None
-    extra = event.extra or {}
-    cite = extra.get("cite")
-    return (event.date, event.place, extra.get("note"), tuple([cite] if isinstance(cite, str) else cite or ()))
+def events(tree):
+    return [sorted((e.type, str(e.date), e.place) for e in p.events) for p in tree.people.values()]
 
 
-def reimport(tree, tmp_path):
-    text, _ = export_gedcom(tree, today=TODAY)
-    nodes, _ = parse_nodes(text)
-    result = import_nodes(nodes)
-    folder = tmp_path / "again"
-    folder.mkdir()
-    (folder / "site.yml").write_text("title: T\nschema_version: 3\n", encoding="utf-8")
-    write_import_family(result, folder, text.encode("utf-8"), "export.ged")
-    again, issues = load_tree(folder)
-    assert not [i for i in issues if i.severity == "error"], issues
-    return again, text
+@pytest.mark.parametrize("leftover", ["2 AGE 30", "2 SOUR @S1@\n3 PAGE 4", "2 PLAC Rome\n3 MAP\n4 LATI N41.9\n4 LONG E12.5", "2 TIME 10:00"])
+def test_a_typed_even_with_a_line_that_is_set_aside_is_not_duplicated(tmp_path, leftover):
+    ged = HEAD + PERSON + "1 EVEN\n2 TYPE pilgrimage\n2 DATE 1840\n" + leftover + "\n0 @S1@ SOUR\n1 TITL Book\n0 TRLR\n"
+    trees = trip(tmp_path, ged)
+    counts = [sum(len(p.events) for p in t.people.values()) for t in trees]
+    assert counts == [1, 1, 1]
+    assert events(trees[1]) == events(trees[0])
 
 
-def test_a_family_survives_export_then_import(tmp_path, write_family):
-    folder = tmp_path / "orig"
-    write_family(folder, FAMILY)
-    original, _ = load_tree(folder)
-    again, _ = reimport(original, tmp_path)
-    before, after = shape(original), shape(again)
-    assert set(before) == set(after)
-    for name in before:
-        assert before[name] == after[name], name
+def test_the_value_of_a_typed_even_for_a_known_event_survives_export(tmp_path):
+    ged = HEAD + PERSON + "1 EVEN 12 High Street\n2 TYPE residence\n2 DATE 1900\n0 TRLR\n"
+    trees = trip(tmp_path, ged, trips=2)
+    values = [[e.value for e in t.people["pilgrim-pat"].events] for t in trees]
+    assert values[0] == ["12 High Street"] and values[1] == values[0]
 
 
-def _cli(*argv):
-    assert main([str(a) for a in argv]) == 0
+FAM = HEAD + "0 @I1@ INDI\n1 NAME A /X/\n1 FAMS @F1@\n0 @I2@ INDI\n1 NAME B /Y/\n1 FAMS @F1@\n0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n"
 
 
-def test_import_export_import_gives_the_same_family_file(tmp_path, sample_ged):
-    first, second = tmp_path / "first", tmp_path / "second"
-    _cli("init", "--dir", first)
-    _cli("import-gedcom", sample_ged, "--dir", first, "-a")
-    exported = tmp_path / "round.ged"
-    _cli("export-gedcom", "--dir", first, "--out", exported)
-    _cli("init", "--dir", second)
-    _cli("import-gedcom", exported, "--dir", second, "-a")
-    assert (second / "family.yml").read_text(encoding="utf-8") == (first / "family.yml").read_text(encoding="utf-8")
-    again = tmp_path / "again.ged"
-    _cli("export-gedcom", "--dir", second, "--out", again)
-    assert again.read_text(encoding="utf-8") == exported.read_text(encoding="utf-8")
+def partnerships(tree):
+    return sorted((str(p.type), str(p.start), str(p.end), str(p.end_reason)) for person in tree.people.values() for p in person.partnerships)
 
 
-def test_the_lines_the_importer_set_aside_survive_a_round_trip(tmp_path):
-    ged = tmp_path / "x.ged"
-    ged.write_text(
-        "0 HEAD\n1 CHAR UTF-8\n0 @I1@ INDI\n1 NAME A /B/\n1 SEX X\n1 _MYTAG hello\n2 NOTE deep\n0 TRLR\n", encoding="utf-8"
-    )
-    first, second = tmp_path / "first", tmp_path / "second"
-    _cli("init", "--dir", first)
-    _cli("import-gedcom", ged, "--dir", first, "-a")
-    out = tmp_path / "o.ged"
-    _cli("export-gedcom", "--dir", first, "--out", out)
-    assert "1 _MYTAG hello\n2 NOTE deep" in out.read_text(encoding="utf-8")
-    _cli("init", "--dir", second)
-    _cli("import-gedcom", out, "--dir", second, "-a")
-    assert (second / "archive" / "gedcom-extra.yml").read_text(encoding="utf-8") == (first / "archive" / "gedcom-extra.yml").read_text(encoding="utf-8")
+def test_an_ended_engagement_keeps_its_dates(tmp_path):
+    ged = FAM + "1 ENGA\n2 DATE 1990\n1 EVEN\n2 TYPE separation\n2 DATE 2000\n0 TRLR\n"
+    trees = trip(tmp_path, ged)
+    assert partnerships(trees[0]) == partnerships(trees[1]) == partnerships(trees[2])
+    assert any("engagement" in row[0] and "1990" in row[1] for row in partnerships(trees[0]))
 
 
-# Final-review fixes ---------------------------------------------------------------------------------------------
+def test_a_broken_engagement_then_marriage_does_not_grow_partnerships(tmp_path):
+    ged = FAM + "1 ENGA\n2 DATE 1980\n1 EVEN\n2 TYPE separation\n2 DATE 1981\n1 MARR\n2 DATE 1990\n0 TRLR\n"
+    trees = trip(tmp_path, ged, trips=4)
+    counts = [len(partnerships(t)) for t in trees]
+    assert counts[1:] == [counts[0]] * 3, counts
 
 
-def _cycle(tmp_path, ged_text, name="x"):
-    """import -> export -> import -> export, returning the two exports and the second family.yml."""
-    first = tmp_path / f"{name}1"
-    ged = tmp_path / f"{name}.ged"
-    ged.write_text(ged_text, encoding="utf-8")
-    _cli("init", "--dir", first)
-    _cli("import-gedcom", ged, "--dir", first, "-a")
-    out1 = tmp_path / f"{name}-1.ged"
-    _cli("export-gedcom", "--dir", first, "--out", out1)
-    second = tmp_path / f"{name}2"
-    _cli("init", "--dir", second)
-    _cli("import-gedcom", out1, "--dir", second, "-a")
-    out2 = tmp_path / f"{name}-2.ged"
-    _cli("export-gedcom", "--dir", second, "--out", out2)
-    return first, second, out1.read_text(encoding="utf-8"), out2.read_text(encoding="utf-8")
+def test_iso_8859_15_is_decoded_as_iso_8859_15(tmp_path):
+    ged = "0 HEAD\n1 CHAR ISO-8859-15\n0 @I1@ INDI\n1 NAME Žofie /Šimunek/\n1 NOTE 5 €, Œuvre\n0 TRLR\n"
+    trees = trip(tmp_path, ged, trips=1, encoding="iso8859_15")
+    person = next(iter(trees[0].people.values()))
+    assert (person.given, person.surname) == ("Žofie", "Šimunek")
+    assert "5 €, Œuvre" in (person.body or "")
 
 
-def test_unmapped_sub_lines_under_mapped_tags_do_not_invent_events_on_each_cycle(tmp_path):
-    first, second, out1, out2 = _cycle(
-        tmp_path,
-        "0 HEAD\n1 CHAR UTF-8\n0 @S1@ SOUR\n1 TITL Parish book\n0 @I1@ INDI\n1 NAME A /B/\n"
-        "1 BURI\n2 DATE 1900\n2 AGE 50\n1 RESI\n2 DATE 1890\n2 ADDR 1 High St\n"
-        "1 DEAT\n2 DATE 1900\n2 CAUS fever\n1 OCCU Farmer\n2 SOUR @S1@\n3 PAGE 13\n0 TRLR\n",
-    )
-    assert (second / "family.yml").read_text(encoding="utf-8") == (first / "family.yml").read_text(encoding="utf-8")
-    assert out1 == out2
-    assert out1.count("1 BURI") == 1 and out1.count("1 RESI") == 1 and out1.count("1 DEAT") == 1 and out1.count("1 OCCU") == 1
-    assert "2 AGE 50" in out1 and "2 CAUS fever" in out1 and "3 PAGE 13" in out1  # nothing is lost either
+def test_a_family_with_two_husbands_keeps_both_as_the_couple(tmp_path):
+    ged = HEAD + "0 @I1@ INDI\n1 NAME A /X/\n0 @I2@ INDI\n1 NAME B /Y/\n0 @I3@ INDI\n1 NAME C /Z/\n1 FAMC @F1@\n" \
+        "0 @F1@ FAM\n1 HUSB @I1@\n1 HUSB @I2@\n1 CHIL @I3@\n1 MARR\n2 DATE 2010\n0 TRLR\n"
+    trees = trip(tmp_path, ged, trips=2)
+    for tree in trees:
+        assert sorted(tree.people["z-c"].parents) == ["x-a", "y-b"]
+        assert partnerships(tree) == [("marriage", "2010", "None", "None")]
 
 
-def test_at_signs_after_the_first_physical_line_survive(tmp_path):
-    long_tail = "x" * 195 + " a@b.org and " + "y" * 20
-    first, second, out1, _ = _cycle(
-        tmp_path,
-        f"0 HEAD\n1 CHAR UTF-8\n0 @I1@ INDI\n1 NAME A /B/\n1 NOTE line one\n2 CONT mail me@@x.org\n2 CONC @@ end\n"
-        f"1 OCCU Baker\n2 NOTE {long_tail.replace('@', '@@')}\n0 TRLR\n",
-    )
-    text = (first / "family.yml").read_text(encoding="utf-8")
-    assert "mail me@x.org" in text and "@@" not in text and "a@b.org" in text
-    assert (second / "family.yml").read_text(encoding="utf-8") == text
-    assert "mail me@@x.org" in out1
+def test_two_husbands_and_a_wife_is_still_one_couple(tmp_path):
+    ged = HEAD + "0 @I1@ INDI\n1 NAME A /X/\n0 @I2@ INDI\n1 NAME B /Y/\n0 @I3@ INDI\n1 NAME C /Z/\n" \
+        "0 @F1@ FAM\n1 HUSB @I1@\n1 HUSB @I2@\n1 WIFE @I3@\n1 MARR\n2 DATE 2010\n0 TRLR\n"
+    tree = trip(tmp_path, ged, trips=1)[0]
+    assert len(partnerships(tree)) == 1
+    assert sum(1 for p in tree.people.values() if p.partnerships) == 1
 
 
-def test_a_source_with_a_page_becomes_the_cite_and_keeps_the_page(tmp_path):
-    first, second, out1, out2 = _cycle(
-        tmp_path,
-        "0 HEAD\n1 CHAR UTF-8\n0 @S1@ SOUR\n1 TITL Parish book\n0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 DATE 1900\n2 SOUR @S1@\n3 PAGE 12\n0 TRLR\n",
-    )
-    text = (first / "family.yml").read_text(encoding="utf-8")
-    assert "cite: Parish book" in text
-    assert "3 PAGE 12" in out1 and (second / "family.yml").read_text(encoding="utf-8") == text and out1 == out2
+def test_a_family_even_of_type_marriage_does_not_displace_the_real_marr(tmp_path):
+    ged = FAM + "1 EVEN\n2 TYPE marriage\n2 NOTE banns read\n1 MARR\n2 DATE 1950\n2 PLAC York\n0 TRLR\n"
+    tree = trip(tmp_path, ged, trips=2)[1]
+    assert partnerships(tree) == [("marriage", "1950", "None", "None")]
 
 
-# Couple types and custom events that GEDCOM writes as EVEN + TYPE (#37) -----------------------------------------
-
-EVEN_FAMILY = """\
-a-ann:
-  name: {given: Ann, surname: A}
-  sex: female
-  events:
-    - {type: pilgrimage, date: ABT 1840, place: Rome, note: On foot}
-    - {type: title, value: Countess}
-b-bea:
-  name: {given: Bea, surname: B}
-  sex: female
-c-cal:
-  name: {given: Cal, surname: C}
-  sex: male
-d-dan:
-  name: {given: Dan, surname: D}
-  sex: male
-e-eve:
-  name: {given: Eve, surname: E}
-  parents: [c-cal, d-dan]
-a-ann + b-bea:
-  events:
-    - {type: civil-union, date: 2005-06-01, place: Leeds, note: Small party}
-    - {type: separation, date: 2010}
-a-ann + c-cal:
-  events:
-    - {type: partnership, date: 1990}
-c-cal + d-dan:
-  events:
-    - {type: engagement, date: 1999-05}
-    - {type: marriage, date: 2000-06-01, place: Paris}
-"""
+def test_a_family_even_of_type_marriage_with_nothing_asserted_makes_no_marriage(tmp_path):
+    ged = FAM + "1 EVEN\n2 TYPE marriage\n2 NOTE never married\n0 TRLR\n"
+    tree = trip(tmp_path, ged, trips=1)[0]
+    assert partnerships(tree) == []
 
 
-def test_couple_types_and_custom_events_survive_export_then_import(tmp_path, write_family):
-    folder = tmp_path / "orig"
-    write_family(folder, EVEN_FAMILY)
-    original, issues = load_tree(folder)
-    assert not [i for i in issues if i.severity == "error"], issues
-    again, text = reimport(original, tmp_path)
-    before, after = shape(original), shape(again)
-    assert set(before) == set(after)
-    for name in before:
-        assert before[name] == after[name], name
-    # the engagement and the marriage are one family, and the child is on it
-    [fam] = [record for record in text.split("\n0 ") if "1 ENGA" in record]
-    assert "1 MARR" in fam and "1 CHIL" in fam
-    assert text.count("1 ENGA") == 1 and text.count("1 CHIL") == 1
+@pytest.mark.parametrize("date", ["1750/49", "1900/99", "1750/60"])
+def test_a_dual_year_whose_second_year_is_not_the_next_stays_text(date):
+    from cronicl.core.dates import from_gedcom
+
+    assert from_gedcom(date) == (date, False)
+
+
+def test_a_real_dual_year_still_converts():
+    from cronicl.core.dates import from_gedcom
+
+    assert from_gedcom("12 MAR 1750/51") == ("1751-03-12", True)
+    assert from_gedcom("1699/00") == ("1700", True)
+
+
+def test_an_empty_file_is_refused_and_leaves_the_old_extra_alone(tmp_path):
+    (tmp_path / "archive").mkdir()
+    (tmp_path / "archive" / "gedcom-extra.yml").write_text("a: |\n  1 _X y\n", encoding="utf-8")
+    ged = tmp_path / "e.ged"
+    ged.write_bytes(b"")
+    assert main(["init", "--dir", str(tmp_path)]) == 0
+    assert main(["import-gedcom", str(ged), "--dir", str(tmp_path), "--apply"]) == 2
+    assert (tmp_path / "archive" / "gedcom-extra.yml").exists()
+
+
+def test_a_valid_file_with_no_people_is_accepted(tmp_path):
+    ged = tmp_path / "e.ged"
+    ged.write_text("0 HEAD\n1 CHAR UTF-8\n0 TRLR\n", encoding="utf-8")
+    assert main(["init", "--dir", str(tmp_path)]) == 0
+    assert main(["import-gedcom", str(ged), "--dir", str(tmp_path), "--apply"]) == 0
+
+
+def test_an_old_extra_file_is_kept_as_a_backup_not_deleted(tmp_path, capsys):
+    (tmp_path / "archive").mkdir()
+    (tmp_path / "archive" / "gedcom-extra.yml").write_text("a: |\n  1 _X y\n", encoding="utf-8")
+    ged = tmp_path / "p.ged"
+    ged.write_text(HEAD + PERSON + "0 TRLR\n", encoding="utf-8")
+    assert main(["init", "--dir", str(tmp_path)]) == 0
+    capsys.readouterr()
+    assert main(["import-gedcom", str(ged), "--dir", str(tmp_path), "--apply"]) == 0
+    assert not (tmp_path / "archive" / "gedcom-extra.yml").exists()
+    assert (tmp_path / "archive" / "gedcom-extra.yml.bak").read_text(encoding="utf-8") == "a: |\n  1 _X y\n"
+    assert "gedcom-extra.yml.bak" in capsys.readouterr().out

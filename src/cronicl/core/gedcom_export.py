@@ -169,6 +169,8 @@ class _Export:
     def life_event(self, e, adopted_into: str | None = None) -> None:
         date_text = _date_text(e.date) if e.date else _span(_date_text(e.start), _date_text(e.end))
         tag, takes_value = _TAG_FOR_TYPE.get(e.type, ("EVEN", True))
+        if not takes_value and e.value and tag != "ADOP":
+            tag, takes_value = "EVEN", True  # the tag has no text of its own; an EVEN with a TYPE keeps the value
         payload = (e.value or "") if takes_value else ""
         self.out.line(1, tag, payload)
         if tag == "EVEN":

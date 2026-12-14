@@ -66,7 +66,9 @@ def decode_gedcom(data: bytes) -> str:
             return data.decode("cp1252", errors="replace")
         if charset in ("UNICODE", "UTF-16"):
             return data.decode("utf-16")
-        if charset in ("ISO-8859-1", "ISO8859-1", "ISO-8859-15", "LATIN1", "LATIN-1"):
+        if charset in ("ISO-8859-15", "ISO8859-15", "LATIN9", "LATIN-9"):
+            return data.decode("iso8859_15")
+        if charset in ("ISO-8859-1", "ISO8859-1", "LATIN1", "LATIN-1"):
             # read as cp1252, which agrees on every printable Latin-1 character and turns stray 0x80-0x9F bytes into
             # the quotes and dashes such files really meant, rather than invisible control characters
             return data.decode("cp1252", errors="replace")
@@ -334,6 +336,8 @@ def _map_typed(node: Node, extra: list[Node], mapper, *args):
     result = mapper(Node(node.level, node.tag, node.value, node.xref, [c for c in node.children if c is not type_node]), *args)
     if len(extra) > before and extra[-1].tag == "EVEN":
         extra[-1].children.insert(0, type_node)
+        # Written back as `_EVEN`, so the next import does not read the leftovers as an event of their own.
+        extra[-1].tag = "_EVEN"
     return result
 
 
@@ -347,9 +351,15 @@ _FAM_TYPED = {"marriage": "MARR", "engagement": "ENGA", "divorce": "DIV", "annul
 
 def _fam_partnerships(rel: dict, other: str) -> list[Partnership]:
     out: list[Partnership] = []
+    ending_is_the_engagements = "enga" in rel and "begin" not in rel and "end" in rel  # a broken engagement
     if "enga" in rel:
         engaged = rel["enga"]
-        out.append(Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"), cite=list(engaged.extra.get("cite", []))))
+        entry = Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"), cite=list(engaged.extra.get("cite", [])))
+        if ending_is_the_engagements:
+            entry.end_reason, entry.end = rel["end"]
+        out.append(entry)
+    if ending_is_the_engagements:
+        return out
     if "begin" in rel or "end" in rel:
         kind, start = rel.get("begin", (None, None))
         reason, end = rel.get("end", (None, None))
@@ -611,18 +621,21 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
         roles: dict[str, str] = {}
         chil: list[str] = []
         rel_nodes: dict[str, list[Node]] = {}
+        # A repeated role is a second partner only when the other role names nobody (two HUSB: a couple of two men).
+        roles_named = {c.tag for c in node.children if c.tag in ("HUSB", "WIFE") and c.value.strip().strip("@") in id_by_xref}
         for child in node.children:
             tag = child.tag
             if tag in ("HUSB", "WIFE"):
                 target = child.value.strip().strip("@")
-                if target in id_by_xref and tag in roles:
+                repeat_is_partner = len(roles_named) == 1 and len(partners) < 2 and id_by_xref.get(target) not in partners
+                if target in id_by_xref and tag in roles and not repeat_is_partner:
                     # a family is one couple: the first HUSB and the first WIFE; another is set aside, never a third parent
                     issues.append(Issue("W-GEDCOM-EXTRA-PARTNER", f"{xref}: a second {tag} {child.value.strip()!r}; kept {tag} {person_by_id[roles[tag]].gedcom_id}, set this one aside"))
                     extra.append(child)
                 elif target in id_by_xref:
                     if id_by_xref[target] not in partners:
                         partners.append(id_by_xref[target])
-                        roles[tag] = id_by_xref[target]
+                        roles.setdefault(tag, id_by_xref[target])
                 else:
                     issues.append(Issue("W-DANGLING-PARTNER", f"{xref}: {tag} {child.value!r} is not a known person"))
                     extra.append(child)
@@ -645,8 +658,10 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
             # partnership field; a bare tag, `N` and a NOTE-only node stay verbatim in `extra`. The first beginning
             # and the first ending win; an engagement is kept beside a beginning, or on its own.
             asserting = []
-            for found in rel_nodes.get(tag, []):
-                if len(partners) >= 2 and (found.tag == "EVEN" or _asserts_event(found)):
+            # a real MARR, DIV ... comes before an EVEN of the same type; and an EVEN named after one of those tags
+            # asserts it only the way the tag would (Y, a DATE or a PLAC), not by its TYPE alone
+            for found in sorted(rel_nodes.get(tag, []), key=lambda n: n.tag == "EVEN"):
+                if len(partners) >= 2 and (_asserts_event(found) or (found.tag == "EVEN" and tag.islower())):
                     asserting.append(found)
                 else:
                     extra.append(found)
@@ -658,8 +673,8 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
                     rel["begin"] = (kind, _map_typed(found, extra, _event, kind, xref, extra, issues, sources))
                 elif tag in _FAM_END:
                     rel["end"] = (_FAM_END[tag], _map_typed(found, extra, _end_date, _FAM_END[tag] or "end", xref, extra, issues))
-                elif "end" in rel and "begin" not in rel:  # ENGA beside a lone ending: that ending is of a marriage
-                    extra.append(found)
+                elif "end" in rel and "begin" not in rel and rel["end"][0] in ("divorce", "annulment"):
+                    extra.append(found)  # ENGA beside a lone divorce or annulment: that ending is of a marriage
                 else:
                     rel["enga"] = _map_typed(found, extra, _event, "engagement", xref, extra, issues, sources)
         fam_order.append(xref)
@@ -751,7 +766,9 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
 def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str | None:
     """Why writing this import into `data_dir` would be refused, or None when it is safe. The dry run says it too."""
     data_dir = Path(data_dir)
-    if source.strip() and not result.people:
+    if not source.strip():
+        return "the file is empty"
+    if not result.people and not (re.search(rb"(?m)^\s*0 HEAD\b", source) and re.search(rb"(?m)^\s*0 TRLR\b", source)):
         return "the file has no people in it; is it a GEDCOM file?"
     if not data_dir.is_dir():
         return f"{data_dir} is not a folder; run `cronicl init` there first"
@@ -796,10 +813,15 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
             lines += emit._bio(text, indent="", key=pid)
         (data_dir / "archive").mkdir(parents=True, exist_ok=True)
         (data_dir / "archive" / "gedcom-extra.yml").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    elif (data_dir / "archive" / "gedcom-extra.yml").exists():
-        (data_dir / "archive" / "gedcom-extra.yml").unlink()  # left by an earlier import: export would graft it onto these people
+    old_extra = data_dir / "archive" / "gedcom-extra.yml"
+    kept_extra = None
+    if not leftovers and old_extra.exists():
+        # left by an earlier import: export would graft it onto these people, so it moves aside rather than vanishes
+        kept_extra = old_extra.with_name(old_extra.name + ".bak")
+        old_extra.replace(kept_extra)
     digest = hashlib.sha256(source).hexdigest()[:8]
     archive = data_dir / "archive" / f"{Path(source_name).stem}-{digest}.ged"
     archive.parent.mkdir(parents=True, exist_ok=True)
     archive.write_bytes(source)
-    return {"people": len(result.people), "families": result.families, "archive": str(archive)}
+    return {"people": len(result.people), "families": result.families, "archive": str(archive),
+            "moved_extra": str(kept_extra) if kept_extra else None}

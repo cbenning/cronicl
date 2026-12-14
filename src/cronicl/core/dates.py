@@ -241,7 +241,10 @@ def _gedcom_plain(text: str) -> str | None:
     if dual:  # a dual year such as 1700/01 (the old and the new style year): the later one is today's reckoning
         step = 10 ** len(dual)
         later = int(year) - int(year) % step + int(dual)
-        year = str(later if later > int(year) else later + step)
+        later = later if later > int(year) else later + step
+        if later != int(year) + 1:  # 1750/51 is the same year in the new style; 1750/60 and 1750/49 are not dual years
+            return None
+        year = str(later)
     out = f"{int(year):04d}"
     if month:
         out += f"-{_MONTHS[month]:02d}"

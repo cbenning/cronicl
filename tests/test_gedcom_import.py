@@ -424,7 +424,7 @@ def test_an_even_with_a_type_is_a_person_event():
     assert [(e.type, e.date, e.place, e.value, e.note) for e in person.events] == [
         ("title", "1900", None, "Earl", None), ("pilgrimage", "ABT 1840", "Rome", None, "On foot"),
     ]
-    assert person.gedcom_extra == "1 EVEN\n2 TYPE pilgrimage\n2 AGE 30"  # the unmapped line keeps its event's type
+    assert person.gedcom_extra == "1 _EVEN\n2 TYPE pilgrimage\n2 AGE 30"  # the unmapped line keeps its event's type
 
 
 def test_couple_evens_begin_and_end_partnerships():
@@ -433,8 +433,10 @@ def test_couple_evens_begin_and_end_partnerships():
     assert not owner.gedcom_extra
     owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE partnership\n0 TRLR\n")
     assert owner.partnerships == [Partnership("y-b", type="partnership")]
-    owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE Marriage\n2 DATE 1950\n1 EVEN\n2 TYPE Divorce\n0 TRLR\n")
-    assert owner.partnerships == [Partnership("y-b", type="marriage", start="1950", end="unknown", end_reason="divorce")]
+    owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE Marriage\n2 DATE 1950\n1 EVEN\n2 TYPE Divorce\n2 DATE 1960\n0 TRLR\n")
+    assert owner.partnerships == [Partnership("y-b", type="marriage", start="1950", end="1960", end_reason="divorce")]
+    owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE Divorce\n2 NOTE never divorced\n0 TRLR\n")  # a TYPE alone does not say it happened
+    assert owner.partnerships == [] and "2 TYPE Divorce" in owner.gedcom_extra
     owner = owner_of(FAM_HEAD + "1 EVEN\n2 TYPE residence\n2 DATE 1905\n0 TRLR\n")  # not a partnership: set aside as before
     assert owner.partnerships == [] and "2 TYPE residence" in owner.gedcom_extra
 
