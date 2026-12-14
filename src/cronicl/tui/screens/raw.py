@@ -8,6 +8,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Label, TextArea
 
 from ...core.recordedit import EditRefused, record_text, replace_record
+from ..session import Unreadable
 
 
 class RawScreen(ModalScreen[bool]):
@@ -35,7 +36,11 @@ class RawScreen(ModalScreen[bool]):
             self.query_one("#raw-error", Label).update(f"[b red]Cannot save:[/] {exc}")
             return
         if new != self.session.staged[self.source]:
-            self.session.stage(self.source, new)
+            try:
+                self.session.stage(self.source, new)
+            except Unreadable as exc:
+                self.query_one("#raw-error", Label).update(f"[b red]Cannot save:[/] {exc}")
+                return
         self.dismiss(True)
 
     def action_cancel(self) -> None:
