@@ -518,8 +518,8 @@ class PersonScreen(Screen):
     def _add_partner(self) -> None:
         family = self.family
         relations = family.relations
-        children = {k for cid in relations.couples_of.get(self.pid, []) for k in relations.kids.get(cid, [])}
-        exclude = {self.pid} | set(relations.parents.get(self.pid, [])) | children | {p for cid in relations.couples_of.get(self.pid, []) for p in relations.couples[cid].partners}
+        partners = {p for cid in relations.couples_of.get(self.pid, []) for p in relations.couples[cid].partners}
+        exclude = {self.pid} | set(all_parents(relations, self.pid)) | set(all_children(relations, self.pid)) | partners
 
         def picked(value) -> None:
             if value is None:

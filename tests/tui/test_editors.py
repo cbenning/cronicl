@@ -232,6 +232,20 @@ def test_enter_in_a_free_choice_takes_an_exact_match_as_written_in_the_list(tmp_
     assert 'place: "Seaham, England"}' in drive(tmp_path, script).split("lovelace-ada:")[1]
 
 
+def test_enter_in_a_free_choice_can_correct_only_the_case_of_the_value_being_edited(tmp_path):
+    folder(tmp_path, family=FAMILY.replace("London, England", "london, england"))
+
+    async def script(pilot, app):
+        await open_ada(pilot, app, "place: london, england")
+        await pilot.press("ctrl+u")
+        await type_text(pilot, "London, England")
+        await pilot.press("enter")
+        await pilot.pause()
+        return staged(app)
+
+    assert 'place: "London, England"' in drive(tmp_path, script).split("lovelace-ada:")[1]
+
+
 def test_down_then_enter_in_a_free_choice_takes_the_first_match(tmp_path):
     folder(tmp_path)
 
@@ -291,6 +305,22 @@ def test_escape_in_a_long_text_with_changes_then_yes_discards(tmp_path):
 
 def test_escape_in_an_unchanged_long_text_closes_without_asking(tmp_path):
     folder(tmp_path, family=FAMILY_PLUS)
+
+    async def script(pilot, app):
+        app.open_person("other-person")
+        await pilot.pause()
+        await highlight(pilot, app, "bio:")
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        return screen_name(app)
+
+    assert drive(tmp_path, script) == "PersonScreen"
+
+
+def test_escape_in_a_long_text_with_mixed_line_endings_closes_without_asking_when_nothing_was_typed(tmp_path):
+    folder(tmp_path, family=FAMILY_PLUS.replace("bio: |\n    One line.", 'bio: "one\\r\\ntwo\\nthree"'))
 
     async def script(pilot, app):
         app.open_person("other-person")

@@ -135,8 +135,9 @@ class CroniclApp(App):
         """Quit, but go through the diff first when something is staged."""
         from .screens.diff import DiffScreen
 
-        if isinstance(self.screen, DiffScreen):
-            return  # the diff is already asking what to do with the changes
+        if any(isinstance(screen, DiffScreen) for screen in self.screen_stack):
+            self.notify("Press Y to write the changes, X to discard them or N to keep editing.")
+            return  # the diff is already asking what to do with them
         if self.session is not None and self.session.changed:
             self.review_changes(lambda result: self.exit() if result != "back" else None)
         else:

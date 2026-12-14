@@ -9,7 +9,7 @@ from textual.widgets import Label, TextArea
 
 from ...core.recordedit import EditRefused, record_text, replace_record
 from ..session import Unreadable
-from .editors import confirm_discard
+from .editors import confirm_discard, was_typed_in
 
 
 class RawScreen(ModalScreen[bool]):
@@ -46,4 +46,4 @@ class RawScreen(ModalScreen[bool]):
         self.dismiss(True)
 
     def action_cancel(self) -> None:
-        confirm_discard(self, self.query_one("#area", TextArea).text != self.original, False)
+        confirm_discard(self, was_typed_in(self.query_one("#area", TextArea).text, self.original), False)

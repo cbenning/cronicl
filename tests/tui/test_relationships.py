@@ -692,3 +692,45 @@ def test_quit_on_the_diff_screen_does_not_stack_a_second_diff(tmp_path):
         return diffs, screen_name(app)
 
     assert drive(tmp_path, script) == (1, "PersonScreen")
+
+
+def test_quit_while_the_diff_is_open_says_so_and_never_stacks_another(tmp_path):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        from cronicl.tui.screens.diff import DiffScreen
+
+        await open_person(pilot, app, "lovelace-ada")
+        stage_sex(app)
+        await pilot.press("ctrl+q")
+        await pilot.pause()
+        await pilot.press("f1")  # the help screen on top of the diff
+        await pilot.pause()
+        await pilot.press("ctrl+q")
+        await pilot.pause()
+        return sum(isinstance(s, DiffScreen) for s in app.screen_stack), [n.message for n in app._notifications]
+
+    diffs, notes = drive(tmp_path, script)
+    assert diffs == 1
+    assert notes and "write" in notes[-1].lower()  # it says what to do instead
+
+
+def test_the_partner_picker_skips_birth_parents_of_someone_adopted(tmp_path):
+    adopted = FAMILY.replace(
+        "  parents: [byron-george, milbanke-annabella]\n", "  parents: [byron-george, milbanke-annabella]\n  adoptive-parents: [adopter]\n", 1
+    ) + "\nadopter:\n  name: {given: Alma, surname: Adopter}\n\nstranger:\n  name: {given: Sam, surname: Stranger}\n"
+    folder(tmp_path, family=adopted)
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "lovelace-ada")
+        await pilot.press("a")
+        await pilot.pause()
+        await type_text(pilot, "partner")
+        await pilot.press("enter")
+        await pilot.pause()
+        return " ".join(option_texts(app, "#people"))
+
+    shown = drive(tmp_path, script)
+    assert "Sam Stranger" in shown
+    for name in ("George", "Annabella", "Alma"):  # nobody of hers, birth or adoptive
+        assert name not in shown, name

@@ -9,7 +9,7 @@ from .issues import Issue
 from .generations import generation_conflict
 from .media import ALLOWED, MAX_BYTES, resolve, safe_relative
 from .model import END_REASONS, PARTNERSHIP_TYPES, Person, Tree
-from .relations import build_relations
+from .relations import all_parents, build_relations
 from .slug import is_valid_id
 
 
@@ -227,8 +227,7 @@ def check_tree(tree: Tree, load_issues: list[Issue] | None = None) -> list[Issue
     _guard("dates", lambda: _date_sanity(tree, relations, issues), issues)
 
     def cycles_step() -> None:
-        from .relations import all_parents  # every parent link: a loop through a birth line hidden by adoption counts
-
+        # every parent link: a loop through a birth line hidden by adoption counts
         cycle_members = _cycle_members({pid: all_parents(relations, pid) for pid in tree.people})
         for pid in sorted(cycle_members):
             issues.append(Issue("E-CYCLE", f"{pid}: person is their own ancestor", tree.people[pid].location, tree.people[pid].line))

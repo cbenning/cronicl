@@ -81,8 +81,9 @@ edit by hand, and the TUI changes only the lines it has to.
   Warnings are marked in the list.
 - **Edit a person** as their record: one field per line, and Enter on a line opens an editor that fits it. Text is
   plain, dates read back to you as you type (and F2 to F7 insert *about*, *before*, *after*, *between*, *from-to* and
-  *unknown*), `sex` and event types are lists, parents and partners are picked by name from a list that never offers
-  someone who would make a loop (through birth or adoptive parents). Places, media files and event types can also be
+  *unknown*), `sex` and event types are lists, and parents, children and partners are picked by name from a list.
+  The parent and child pickers never offer someone who would make a loop (through birth or adoptive parents); the
+  partner picker never offers the person's own parents or children. Places, media files and event types can also be
   typed: Enter keeps what you typed unless it matches a suggestion exactly; ↓ moves to a suggestion. Long text
   and raw YAML open a text box (Ctrl+S saves; Esc asks before throwing away what you typed).
 - **Add things** with `a`: a searchable list of the fields this record does not have yet, each event type, a partner

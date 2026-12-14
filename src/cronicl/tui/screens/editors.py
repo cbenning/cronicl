@@ -76,7 +76,13 @@ class LongTextEditor(_Base):
         self.dismiss(self.query_one("#area", TextArea).text.strip("\n"))
 
     def action_cancel(self) -> None:
-        confirm_discard(self, self.query_one("#area", TextArea).text != self.value, None)
+        confirm_discard(self, was_typed_in(self.query_one("#area", TextArea).text, self.value), None)
+
+
+def was_typed_in(text: str, original: str) -> bool:
+    """Whether `text` in an editor differs from what it opened with. The editor rewrites mixed line endings to one
+    kind, so only the lines are compared, not the endings."""
+    return text.splitlines() != original.splitlines()
 
 
 def confirm_discard(screen: ModalScreen, changed: bool, result) -> None:
@@ -187,10 +193,16 @@ class ChoiceEditor(_Base):
                 matches += 1
         choices.add_options(rows)
         if rows:
-            # Enter keeps what was typed unless it is exactly one of the options ("Lon" must not become "London, England")
+            # Enter keeps what was typed unless it is exactly one of the options ("Lon" must not become "London, England").
+            # Differing only in case still counts, and takes the list's spelling, except for the value being edited:
+            # typing that over itself in another case is a correction.
             exact = None
             if self.free and typed.strip():
-                exact = next((i for i, v in enumerate(self._values) if i > 0 and v.casefold() == typed.strip().casefold()), None)
+                words = typed.strip()
+                options = [(i, v) for i, v in enumerate(self._values) if i > 0]
+                exact = next((i for i, v in options if v == words), None)
+                if exact is None:
+                    exact = next((i for i, v in options if v != self.value and v.casefold() == words.casefold()), None)
             choices.highlighted = exact or 0
         elif not typed.strip():
             choices.highlighted = None
