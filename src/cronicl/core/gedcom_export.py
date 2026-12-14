@@ -349,7 +349,7 @@ class _Export:
         fams: list[dict] = []
         number = 0
         for key in sorted(entries, key=family_order):
-            partners = [x for x in key if x not in self.hidden]
+            partners = sorted((x for x in key if x not in self.hidden), key=lambda x: rank.get(x, 0))  # not by id: ids spell names
             children = sorted((c for c in kids.get(key, []) if c not in self.hidden), key=child_order)
             if not partners or (len(partners) == 1 and not children):
                 continue

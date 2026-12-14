@@ -23,7 +23,7 @@ from .kin import build_kin
 from .layout import compute_layout
 from .lineage import ancestor_outline, count_people, descendant_outline
 from .links import page_links
-from ..core.media import ALLOWED, resolve
+from ..core.media import ALLOWED, resolve, safe_relative
 from ..core.model import Event, Tree
 from .places import group_places, place_index
 from .privacy import is_living, redact
@@ -39,23 +39,47 @@ from .timeline import build_timeline, event_text
 _PACKAGE = Path(__file__).parent
 
 
-def _inside_media(src: str | None) -> bool:
-    """True for a relative image path that stays inside media/ (`media/ada.jpg`), so the browser asks no other host."""
+def _media_path(src: str | None) -> str | None:
+    """The path inside media/ that a bio image names (`media/ada.jpg` is `ada.jpg`), or None for any other address.
+
+    Anything else (another host, a path that leaves media/, a file that is not an image) is not shown, so the browser
+    asks no other host and the site publishes nothing outside media/.
+    """
     if not src or "\\" in src:
-        return False
+        return None
     parts = urlsplit(src)
     if parts.scheme or parts.netloc:
-        return False
+        return None
     path = unquote(parts.path)
-    return not path.startswith("/") and posixpath.normpath(path).startswith("media/")
+    if path.startswith("/") or not posixpath.normpath(path).startswith("media/"):
+        return None
+    inside = posixpath.normpath(path)[len("media/"):]
+    return inside if safe_relative(inside) and inside.lower().endswith(ALLOWED) else None
 
 
 def _image(self, tokens, idx, options, env) -> str:
-    """An image from anywhere else (a tracking pixel, say) is written as its alt text: the site makes no external requests."""
+    """An image from anywhere else (a tracking pixel, say) is written as its alt text: the site makes no external requests.
+
+    `env["root"]` is the way from the page that shows the text up to the site root ("" for a page there).
+    """
     token = tokens[idx]
-    if _inside_media(token.attrGet("src")):
-        return self.image(tokens, idx, options, env)
-    return escapeHtml(self.renderInlineAsText(token.children or [], options, env))
+    inside = _media_path(token.attrGet("src"))
+    if inside is None:
+        return escapeHtml(self.renderInlineAsText(token.children or [], options, env))
+    token.attrSet("src", (env.get("root") or "") + "media/" + quote(inside))
+    return self.image(tokens, idx, options, env)
+
+
+def _bio_images(text: str) -> set[str]:
+    """The files in media/ that the images of a text would load."""
+    found: set[str] = set()
+    for block in _markdown.parse(text or ""):
+        for token in block.children or []:
+            if token.type == "image":
+                path = _media_path(token.attrGet("src"))
+                if path:
+                    found.add(path)
+    return found
 
 
 _markdown = MarkdownIt("commonmark", {"html": False})
@@ -394,6 +418,21 @@ def _portraits(visible: Tree, out_dir: Path, media_dir: Path | None) -> dict[str
     return images
 
 
+def _copy_bio_images(visible: Tree, intro: str, out_dir: Path, media_dir: Path | None) -> None:
+    """Copy each file in media/ that a visible person's bio, or the intro, shows. A hidden person's text is not read."""
+    if media_dir is None:
+        return
+    wanted = _bio_images(intro)
+    for person in visible.people.values():
+        wanted |= _bio_images(person.body)
+    for rel in sorted(wanted):
+        source = resolve(media_dir, rel)
+        target = out_dir / "media" / rel
+        if source is not None and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+
 def _home_context(visible: Tree, site: dict, payloads: dict, timeline: dict, relations: Relations, home: str) -> dict:
     """Everything the home page prints, derived from the redacted tree."""
     names = {pid: person.display_name for pid, person in visible.people.items()}
@@ -452,6 +491,7 @@ def build_site(
     timeline = build_timeline(visible, relations, living)
     payloads = {pid: person_payload(visible, pid, relations, timeline) for pid in sorted(visible.people)}
     images = _portraits(visible, out_dir, media_dir)
+    _copy_bio_images(visible, site_text(tree.site, "intro"), out_dir, media_dir)
     for pid, payload in payloads.items():
         payload["image"] = images.get(pid)
     index = sorted(
@@ -560,6 +600,7 @@ def build_site(
                     if pid in tree.people
                     else []
                 ),
+                bio_html=_markdown.render(visible.people[pid].body, {"root": "../../"}) if pid in visible.people and visible.people[pid].body.strip() else "",
                 gallery_person=_gallery_person(tree, pid, payload["name"], gallery, bool(payload["image"]), shared=shared_names),
                 v=versions, home=home, root="../../"
             ),

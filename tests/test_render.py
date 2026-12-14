@@ -771,3 +771,39 @@ def test_a_name_shared_with_another_person_finds_no_photos_without_refs_gallery(
     assert 'id="gallery"' not in _page(tmp_path, "muller-zoe")  # names that fold alike count as the same
     assert 'data-gallery-key="zoe-muller-2"' in _page(tmp_path, "muller-zoe-2")  # an explicit id still works
     assert 'data-gallery-key="ann-roe"' in _page(tmp_path, "roe-ann")
+
+
+def _media(tmp_path, *names):
+    media = tmp_path / "data" / "media"
+    media.mkdir(parents=True)
+    for name in names:
+        (media / name).parent.mkdir(parents=True, exist_ok=True)
+        (media / name).write_bytes(b"\x89PNG")
+    return media
+
+
+def test_a_bio_image_from_media_shows_on_the_person_page_and_is_copied(tmp_path, make_tree):
+    media = _media(tmp_path, "ada.jpg", "sub/old photo.png", "unused.jpg")
+    body = "![Ada at ten](media/ada.jpg) ![Old](media/sub/old%20photo.png)"
+    tree = make_tree([p("a", "Ada", "Roe", birth=Event(date="1900"), death=Event(date="1970"), body=body)])
+    tree.site = {"intro": "![Home](media/ada.jpg)"}
+    out = tmp_path / "out"
+    build_site(tree, out, today=TODAY, media_dir=media)
+    page = (out / "p/a/index.html").read_text(encoding="utf-8")
+    assert '<img src="../../media/ada.jpg" alt="Ada at ten"' in page
+    assert '<img src="../../media/sub/old%20photo.png" alt="Old"' in page
+    assert '<img src="media/ada.jpg" alt="Home"' in (out / "index.html").read_text(encoding="utf-8")
+    panel = json.loads((out / "data/people/a.json").read_text(encoding="utf-8"))["bodyHtml"]
+    assert '<img src="media/ada.jpg"' in panel  # the viewer adds the site root where it shows this
+    assert (out / "media/ada.jpg").is_file() and (out / "media/sub/old photo.png").is_file()
+    assert not (out / "media/unused.jpg").exists()
+
+
+def test_a_hidden_persons_bio_image_is_not_copied(tmp_path, make_tree):
+    media = _media(tmp_path, "secret.jpg")
+    tree = make_tree([p("a", "Ada", "Roe", birth=Event(date="2010"), body="![Kid](media/secret.jpg)")])
+    tree.site = {"privacy": {"living": "hidden"}, "id_salt": "s"}
+    out = tmp_path / "out"
+    build_site(tree, out, today=TODAY, media_dir=media)
+    assert not (out / "media/secret.jpg").exists()
+    assert b"secret.jpg" not in b"".join(read_all(out).values())
