@@ -169,6 +169,8 @@ class _Export:
     def life_event(self, e, adopted_into: str | None = None) -> None:
         date_text = _date_text(e.date) if e.date else _span(_date_text(e.start), _date_text(e.end))
         tag, takes_value = _TAG_FOR_TYPE.get(e.type, ("EVEN", True))
+        if not takes_value and e.value and tag != "ADOP":
+            tag, takes_value = "EVEN", True  # the tag has no text of its own; an EVEN with a TYPE keeps the value
         payload = (e.value or "") if takes_value else ""
         self.out.line(1, tag, payload)
         if tag == "EVEN":
@@ -352,11 +354,11 @@ class _Export:
             if not partners or (len(partners) == 1 and not children):
                 continue
             redacted = any(x in self.living for x in key)
-            groups = [None] if redacted else (entries[key] or [None])
+            groups = [None] if redacted else (_engaged_then_married(entries[key]) or [None])
             for index, entry in enumerate(groups):
                 number += 1
                 fams.append({
-                    "xref": self.fresh("F", number), "partners": partners, "key": key, "entries": [] if redacted or entry is None else [entry],
+                    "xref": self.fresh("F", number), "partners": partners, "key": key, "entries": [] if redacted or entry is None else entry,
                     "children": children if index == 0 else [],
                     "adopted": adopted.get(key, set()) if index == 0 else set(),
                     "extras": [] if redacted or index else self.other_couple_events(key),
@@ -428,6 +430,22 @@ class _Export:
                 w.line(2, "TYPE", p.end_reason or "end")
             if end_date:
                 w.line(2, "DATE", end_date)
+
+
+def _engaged_then_married(partnerships: list) -> list[list]:
+    """A couple's partnerships as one list per FAM: an engagement that never ended shares the FAM of the marriage
+    (civil union, partnership) that follows it, so both events and the children sit on one family."""
+    groups: list[list] = []
+    for p in partnerships:
+        previous = groups[-1] if groups else None
+        if (
+            previous and len(previous) == 1 and previous[0].type == "engagement" and previous[0].end is None
+            and p.type in ("marriage", "civil-union", "partnership")
+        ):
+            previous.append(p)
+        else:
+            groups.append([p])
+    return groups
 
 
 def export_gedcom(
