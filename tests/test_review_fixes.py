@@ -243,6 +243,9 @@ def test_an_ending_dated_before_every_beginning_is_reported(tmp_path, write_fami
         "    - {type: marriage, date: 1950}\n    - {type: divorce, date: 1960}\n    - {type: marriage, date: 1970}\n",
         "    - {type: divorce, date: 1940}\n    - {type: marriage}\n",  # an undated beginning cannot be compared
         "    - {type: marriage, date: 1950-06}\n    - {type: divorce, date: 1950}\n",
+        "    - {type: marriage, date: BEF 1950}\n    - {type: divorce, date: 1948}\n",  # BEF 1950 may well be 1947
+        "    - {type: marriage, date: ABT 1950}\n    - {type: divorce, date: 1948}\n",
+        "    - {type: marriage, date: 1950}\n    - {type: divorce, date: AFT 1900}\n",
     ],
 )
 def test_an_ending_after_some_beginning_is_not_reported(tmp_path, write_family, events):

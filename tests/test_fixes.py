@@ -164,4 +164,42 @@ def test_a_scalar_unparsed_death_that_reads_as_gedcom_can_be_converted():
     text = "a:\n  name: {given: A}\n  birth: 1890\n  death: 'mar 1950'\n"
     _, options = options_for(text, "W-DATE-UNPARSED")
     [convert] = [o for o in options if "1950-03" in o.label]
-    assert convert.files["family.yml"].endswith("  death: 1950-03\n")
+    assert convert.files["family.yml"].endswith("  death: '1950-03'\n")  # the quotes it had stay, as in a death mapping
+
+
+def test_the_alive_fix_for_a_living_person_with_a_death_says_what_else_it_removes():
+    text = "a:\n  name: {given: A}\n  living: true\n  death:\n    date: 1950\n    place: Leeds\n    cite: [s1]\n"
+    _, [alive, died] = options_for(text, "W-LIVING-AND-DEATH")
+    assert alive.default and "place" in alive.label and "cite" in alive.label and "date" not in alive.label
+    assert "death" not in alive.files["family.yml"] and "living" not in died.files["family.yml"]
+
+
+def test_the_alive_fix_for_a_death_with_only_a_date_has_nothing_more_to_name():
+    text = "a:\n  name: {given: A}\n  living: true\n  death: 1950\n"
+    _, [alive, _] = options_for(text, "W-LIVING-AND-DEATH")
+    assert alive.label == "they are alive: remove the death line"
+
+
+def test_writing_a_scalar_death_keeps_the_comment_after_it():
+    text = "a:\n  name: {given: A}\n  birth: 1890\n  death: 12 MAR 1950  # from the gravestone\n"
+    _, options = options_for(text, "W-DATE-UNPARSED")
+    written = [o.files["family.yml"] for o in options if not o.default]
+    assert len(written) == 2 and all("# from the gravestone" in new for new in written)
+    assert written[0].endswith("death: unknown  # from the gravestone\n")
+    assert written[1].endswith("death: 1950-03-12  # from the gravestone\n")
+
+
+@pytest.mark.parametrize("phrase", ["FROM 12 MAR 1950", "TO 12 MAR 1950", "BET 12 MAR 1950 AND 1940"])
+def test_a_converted_date_is_offered_only_when_it_reads_as_a_death_date(phrase):
+    text = f"a:\n  name: {{given: A}}\n  birth: 1890\n  death: {phrase}\n"
+    _, options = options_for(text, "W-DATE-UNPARSED")
+    assert [o.label for o in options if "write it that way" in o.label] == []
+    assert len(options) == 2
+
+
+@pytest.mark.parametrize("phrase, shown", [("ABT 12 MAR 1950", "ABT 1950-03-12"), ("BET 1940 AND 12 MAR 1950", "BET 1940 AND 1950-03-12")])
+def test_a_qualified_or_between_date_is_still_converted(phrase, shown):
+    text = f"a:\n  name: {{given: A}}\n  birth: 1890\n  death: {phrase}\n"
+    _, options = options_for(text, "W-DATE-UNPARSED")
+    [convert] = [o for o in options if shown in o.label]
+    assert not [i for i in check_texts(SITE, convert.files) if i.severity == "warning"]

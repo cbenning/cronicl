@@ -122,8 +122,8 @@ def test_choosing_they_died_writes_unknown(tmp_path):
         return diff
 
     diff = drive(tmp_path, script)
-    assert "+  death: unknown" in diff
-    assert "death: unknown" in (tmp_path / "family.yml").read_text(encoding="utf-8")
+    assert "+  death: 'unknown'" in diff  # an edit keeps the quotes the value had, as every in-place edit does
+    assert "death: 'unknown'" in (tmp_path / "family.yml").read_text(encoding="utf-8")
 
 
 def test_a_warning_without_a_fix_says_so(tmp_path):

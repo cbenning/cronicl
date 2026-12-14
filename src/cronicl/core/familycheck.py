@@ -134,18 +134,24 @@ def _events(entries, owner: str, source: str, out: list[Issue], *, couple: bool)
                     out.append(Issue("W-EVENT-ONCE", f"{owner}more than one {kind}: a person has one", source, line))
 
 
+def _certain(value) -> str | None:
+    """A date's plain form when it is exact (no ABT, BEF, AFT, BET or ~), else None: only certain contradictions are reported."""
+    parsed = parse_date(value) if isinstance(value, str) else None
+    return plain_form(value) if parsed is not None and parsed.qualifier is None and not parsed.approx else None
+
+
 def _ending_first(entries, owner: str, source: str, out: list[Issue]) -> None:
     """An ending event dated before every beginning event: events are read in date order, so it would silently read as
-    "ended, then began" (most likely a mistyped year). Undated beginnings cannot be compared, so they say nothing."""
+    "ended, then began" (most likely a mistyped year). Undated or vague dates cannot be compared, so they say nothing."""
     if not isinstance(entries, Sequence):
         return
     events = [(n, e, normal_type(e.get("type"))) for n, e in enumerate(entries, 1) if isinstance(e, Mapping)]
-    starts = [plain_form(e.get("date")) if isinstance(e.get("date"), str) else None for _, e, kind in events if kind in BEGIN]
+    starts = [_certain(e.get("date")) for _, e, kind in events if kind in BEGIN]
     if not starts or None in starts:
         return
     for number, entry, kind in events:
         date = entry.get("date")
-        if kind in END and isinstance(date, str) and all(runs_backwards(start, plain_form(date)) for start in starts):
+        if kind in END and all(runs_backwards(start, _certain(date)) for start in starts):
             out.append(
                 Issue(
                     "W-END-BEFORE-START",

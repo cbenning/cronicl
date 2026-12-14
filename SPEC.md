@@ -182,11 +182,13 @@ The finer points, so that two implementations agree:
   that land on the same day.
 - An event with no date keeps the place where it was written among the others. An undated divorce written before a
   dated marriage therefore reads as "divorced, then married", and the couple has not ended. Put the date in.
-- An engagement and a marriage are two partnerships, not one. A separation followed by a divorce or annulment is one
-  partnership that ended for its final reason, even when an earlier partnership (an engagement) is still open. A
-  beginning event between the two makes the divorce end the new partnership instead.
+- An engagement and a marriage are two partnerships, not one. A separation followed straight away by a divorce or
+  annulment (no other beginning or ending event between them) is one partnership that ended for its final reason,
+  even when an earlier partnership (an engagement) is still open. Any other event between the two makes the divorce
+  end whatever is then open instead.
 - An ending event dated before every beginning event is read as coming first (so the couple has not ended), and a
-  checker reports it as `W-END-BEFORE-START`: it is most likely a mistyped year.
+  checker reports it as `W-END-BEFORE-START`: it is most likely a mistyped year. Only exact dates count: a beginning
+  or an ending written `ABT`, `BEF`, `AFT`, `BET` or `~`, and an undated beginning, say nothing.
 
 ### 4.6 Events
 
