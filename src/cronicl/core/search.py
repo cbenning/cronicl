@@ -96,7 +96,8 @@ def _fields(person: Person) -> list[tuple[float, list[str]]]:
     ]
 
 
-def search_people(tree: Tree, query: str, *, today: date, limit: int = 20) -> list[Hit]:
+def search_people(tree: Tree, query: str, *, today: date, limit: int = 20, cutoff_years: int = 100) -> list[Hit]:
+    """People matching every word of `query`, best first. `living` follows the site's `privacy.cutoff_years`."""
     words = tokenize(query)
     if not words:
         raise ValueError("empty search query")
@@ -126,7 +127,7 @@ def search_people(tree: Tree, query: str, *, today: date, limit: int = 20) -> li
                 years=format_years(birth.date if birth else None, death.date if death else None),
                 place=place or "",
                 parents=[tree.people[p].display_name for p in relations.parents.get(person.id, [])],
-                living=is_living(person, today),
+                living=is_living(person, today, cutoff_years),
                 score=total,
             )
         )

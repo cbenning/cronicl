@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import dataclasses
-
 from ..core.generations import (  # noqa: F401
     LayoutError,
     _couples_and_kids,
@@ -321,10 +319,7 @@ def _layout_connected(tree: Tree) -> dict:
         jy = row_y(g) + (NODE_H / 2 if multi else NODE_H)
         union = {"id": uid, "x": _num(jx), "y": _num(jy), "members": list(members)}
         couple = relations.couples[uid]
-        if couple.partnerships:
-            union["partnerships"] = [
-                {k: v for k, v in dataclasses.asdict(p).items() if v is not None} for p in couple.partnerships
-            ]
+        # Partnership details are not published here: no viewer reads them, so the owner could not see them in public.
         if couple.ended:
             union["ended"] = True
         out_unions.append(union)

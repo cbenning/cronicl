@@ -101,7 +101,7 @@ class CroniclApp(App):
 
         self.push_screen(NewPersonScreen(self.session.family.taken_ids()), made)
 
-    def stage_person(self, source: str, spec: dict, parents: list[str] | None = None) -> str:
+    def stage_person(self, source: str, spec: dict, parents: list[str] | None = None) -> str | None:
         """Stage the new person's record at the end of `source`; return their id."""
         from ..core.recordedit import EditRefused, add_person_record
         from .session import Unreadable

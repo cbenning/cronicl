@@ -256,7 +256,7 @@ class PeoplePicker(_Base):
         self.query_one("#people-added", Label).display = False
         self._fill("")
 
-    def _fill(self, query: str) -> None:
+    def _fill(self, query: str, *, highlight: bool = True) -> None:
         from .finder import row_text
 
         people = self.query_one("#people", OptionList)
@@ -266,7 +266,7 @@ class PeoplePicker(_Base):
         if self.allow_new:
             options.append(Option("＋ New person…", id=self.NEW))
         people.add_options(options)
-        people.highlighted = 0 if options else None
+        people.highlighted = 0 if options and highlight else None
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self._fill(event.value)
@@ -278,8 +278,6 @@ class PeoplePicker(_Base):
         pid = people.get_option_at_index(people.highlighted).id
         if self.on_pick is None or pid == self.NEW:
             self.dismiss(pid)
-            return
-        if pid in self.exclude:  # a second Enter queued before the list refilled
             return
         done = self.on_pick(pid)
         if done is None:
@@ -296,7 +294,9 @@ class PeoplePicker(_Base):
         if query.value:
             with query.prevent(Input.Changed):
                 query.value = ""  # typing a name then Enter picks them; the next Enter must not land on "New person…"
-        self._fill("")  # now, not when a queued Changed arrives: a queued Enter must see the picked person gone
+        # Refilled now, not when a queued Changed arrives, and with nobody highlighted: an Enter queued behind this one
+        # (a slow stage, a key held down) must not pick whoever sorts first. Typing or the arrow keys highlight again.
+        self._fill("", highlight=False)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._pick()
