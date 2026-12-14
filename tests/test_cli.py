@@ -342,6 +342,87 @@ def test_a_command_never_opens_the_tui_even_on_a_terminal(tmp_path, monkeypatch,
     assert main(["check", "--dir", str(tmp_path)]) in (0, 1)
 
 
+# User errors end in `error:` and exit 2, not a traceback (#38) --------------------------------------------------
+
+
+def _error(capsys):
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "Traceback" not in err
+    return err
+
+
+def test_import_reports_a_missing_or_folder_source(tmp_path, capsys):
+    run("init", "--dir", tmp_path)
+    capsys.readouterr()
+    assert run("import-gedcom", tmp_path / "nope.ged", "--dir", tmp_path) == 2
+    assert "nope.ged" in _error(capsys)
+    assert run("import-gedcom", tmp_path, "--dir", tmp_path) == 2
+    _error(capsys)
+
+
+def test_import_apply_into_a_missing_folder_is_an_error(tmp_path, sample_ged, capsys):
+    assert run("import-gedcom", sample_ged, "--dir", tmp_path / "missing", "--apply") == 2
+    _error(capsys)
+    assert not (tmp_path / "missing").exists()
+
+
+def test_import_refuses_a_file_with_no_people(tmp_path, capsys):
+    run("init", "--dir", tmp_path)
+    before = tree_files(tmp_path)
+    junk = tmp_path / "junk.ged"
+    junk.write_text("this is not a GEDCOM file\n", encoding="utf-8")
+    capsys.readouterr()
+    assert run("import-gedcom", junk, "--dir", tmp_path, "--apply") == 2
+    assert "no people" in _error(capsys)
+    assert tree_files(tmp_path) == {**before, "junk.ged": junk.read_bytes()}
+
+
+def test_import_dry_run_says_when_apply_would_refuse(tmp_path, sample_ged, capsys):
+    run("init", "--dir", tmp_path)
+    run("import-gedcom", sample_ged, "--dir", tmp_path, "--apply")
+    capsys.readouterr()
+    assert run("import-gedcom", sample_ged, "--dir", tmp_path) == 2
+    captured = capsys.readouterr()
+    assert "re-run with --apply" not in captured.out
+    assert captured.err.startswith("error: ") and "already has people" in captured.err
+
+
+def test_serve_reports_a_port_in_use_or_out_of_range(tmp_path, write_family, capsys):
+    import socket
+
+    write_family(tmp_path, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    assert run("serve", "--dir", tmp_path, "--out", out, "--port", "70000") == 2
+    assert "70000" in _error(capsys)
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        assert run("serve", "--dir", tmp_path, "--out", out, "--port", port) == 2
+        assert str(port) in _error(capsys)
+
+
+def test_export_to_stdout_writes_utf8_bytes_whatever_the_locale(tmp_path, write_family, monkeypatch):
+    import io
+    import sys
+
+    write_family(tmp_path, "a:\n  name: {given: Zoë, surname: Ågren}\n")
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", newline="\r\n"))
+    assert run("export-gedcom", "--dir", tmp_path) == 0
+    sys.stdout.flush()
+    data = raw.getvalue()
+    assert "Zoë /Ågren/".encode("utf-8") in data and b"\r\n" not in data
+
+
+def test_export_reports_an_unreadable_set_aside_file(tmp_path, write_family, capsys):
+    write_family(tmp_path, "a:\n  name: {given: A}\n")
+    (tmp_path / "archive").mkdir()
+    (tmp_path / "archive" / "gedcom-extra.yml").write_bytes(b"a: \xff\n")
+    capsys.readouterr()
+    assert run("export-gedcom", "--dir", tmp_path) == 2
+    assert "gedcom-extra.yml" in _error(capsys)
+
 def test_build_refuses_an_out_folder_that_would_delete_the_data(tmp_path, write_family):
     # A build clears data/, tree/, people/ and the like inside --out; the data folder must never be one of them.
     for name in ("data", "tree", "people", "p"):
@@ -397,8 +478,7 @@ def test_a_build_that_fails_midway_does_not_lock_its_output_folder(tmp_path, wri
     out = tmp_path / "out"
     with monkeypatch.context() as patch:
         _fail_midway(patch)
-        with pytest.raises(OSError):
-            main(["build", "--dir", str(root), "--out", str(out)])
+        assert main(["build", "--dir", str(root), "--out", str(out)]) != 0
     assert (out / ".cronicl-build").is_file()
     assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
 
@@ -411,8 +491,7 @@ def test_a_failed_rebuild_of_output_from_before_the_marker_does_not_lock_it(tmp_
     (out / ".cronicl-build").unlink()
     with monkeypatch.context() as patch:
         _fail_midway(patch)
-        with pytest.raises(OSError):
-            main(["build", "--dir", str(root), "--out", str(out)])
+        assert main(["build", "--dir", str(root), "--out", str(out)]) != 0
     assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
 
 
