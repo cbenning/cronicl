@@ -489,10 +489,16 @@ class PersonScreen(Screen):
         self.app.push_screen(PersonScreen(pid, nested=True))
 
     def _new_parent(self, then) -> None:
-        """Create a person with no parents, call `then(new id)` to link them, and open them nested."""
+        """Create a person with no parents, call `then(new id)` to link them, and open them nested.
+
+        When `then` answers False the link was refused, and the new person is taken back out rather than left staged."""
+        session = self.app.session
+        before = session.snapshot()
 
         def made(pid: str) -> None:
-            if then(pid) is not False:  # False: linking was refused, so the new person stays unlinked and closed
+            if then(pid) is False:
+                session.restore(before)
+            else:
                 self._open_nested(pid)
 
         self.app.create_person(self._own_source(), None, made)

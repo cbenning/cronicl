@@ -94,8 +94,8 @@ def test_the_first_person_in_an_empty_family_folder_goes_into_a_new_file(tmp_pat
     assert files == ["family/people.yml"]
 
 
-def test_two_quick_enters_in_the_child_picker_add_the_child_once(tmp_path):
-    folder(tmp_path, family=FAMILY + "\ntom:\n  name: {given: Tom, surname: Smith}\n")
+def test_two_quick_enters_in_the_child_picker_add_the_child_once_and_nobody_else(tmp_path):
+    folder(tmp_path, family=FAMILY + "\ntom:\n  name: {given: Tom, surname: Smith}\naaron:\n  name: {given: Aaron, surname: Aardvark}\n")
 
     async def script(pilot, app):
         await open_person(pilot, app, "lovelace-ada")
@@ -110,7 +110,32 @@ def test_two_quick_enters_in_the_child_picker_add_the_child_once(tmp_path):
             app.post_message(events.Key("enter", None))
         await pilot.pause()
         await pilot.pause()
-        return app.session.staged["family.yml"].split("\ntom:\n", 1)[1]
+        return app.session.staged["family.yml"]
 
-    tom = drive(tmp_path, script, size=(100, 30))
-    assert "parents: [lovelace-ada]" in tom
+    staged = drive(tmp_path, script, size=(100, 30))
+    assert staged.count("parents: [lovelace-ada]") == 1
+    tom, aaron = staged.split("\ntom:\n", 1)[1].split("\naaron:\n")
+    assert "parents: [lovelace-ada]" in tom and "parents" not in aaron  # the second Enter picks nobody
+
+
+def test_a_new_parent_that_cannot_be_linked_is_not_left_behind(tmp_path):
+    folder(tmp_path, family=FAMILY + "\nkid:\n  name: {given: Kid, surname: Smith}\n  parents: {x: y}\n")
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "kid")
+        before = dict(app.session.staged)
+        await pilot.press("a")
+        await pilot.pause()
+        await type_text(pilot, "parents")
+        await highlight(pilot, app, "birth parents", selector="#fields")
+        await pilot.press("enter")
+        await pilot.pause()
+        await highlight(pilot, app, "New person", selector="#people")
+        await pilot.press("enter")
+        await pilot.pause()
+        await type_text(pilot, "Orphan")
+        await pilot.press("enter")
+        await pilot.pause()
+        return app.is_running, app.session.staged == before, screen_name(app)
+
+    assert drive(tmp_path, script, size=(100, 30)) == (True, True, "PersonScreen")
