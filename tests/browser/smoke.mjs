@@ -73,6 +73,13 @@ async function main() {
     }
     throw new Error('page did not load: ' + page);
   };
+  const until = async (what, expr) => { // the panel fills in after a fetch, which can take longer than two frames on a slow runner
+    for (let i = 0; i < 300; i++) {
+      if (await ev(expr)) return;
+      await sleep(100);
+    }
+    throw new Error('did not appear: ' + what);
+  };
   const shot = async (name) => {
     const r = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(`${shots}/${name}.png`, Buffer.from(r.result.data, 'base64'));
@@ -440,11 +447,13 @@ async function main() {
   await shot('person-page-light');
 
   await navigate(base + '/tree/#smith-bob');
+  await until('the panel', `!!document.querySelector('#panel .summary')`);
   check('the panel shows the life summary and no separate places line', (await ev(`(() => { const s = document.querySelector('#panel .summary'); return !!s && /^Born /.test(s.textContent) && !document.querySelector('#panel .places'); })()`)) === true);
 
   await navigate(base + '/p/ellsworth-maude/');
   check('the page hero shows the portrait in the avatar box', (await ev(`(() => { const i = document.querySelector('.hero img.avatar'); const b = i && i.getBoundingClientRect(); return !!i && i.naturalWidth > 0 && b.width === 112 && b.height === 112; })()`)) === true);
   await navigate(base + '/tree/#ellsworth-maude');
+  await until('the panel', `!!document.querySelector('#panel .summary')`);
   check('the panel and the tree node show the portrait', (await ev(`!!document.querySelector('#panel img.avatar') && !!document.querySelector('.node[data-id="ellsworth-maude"] image') && !document.querySelector('.node[data-id="smith-bob"] image')`)) === true);
   await ev(`window.__imgs = null; Promise.all([...document.querySelectorAll('#panel img.avatar'), ...document.querySelectorAll('.node image')].map((el) => new Promise((res) => { const i = new Image(); i.onload = () => res(true); i.onerror = () => res(false); i.src = el.href ? el.href.baseVal : el.src; }))).then((r) => { window.__imgs = r; })`);
   await settle();
