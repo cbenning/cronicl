@@ -224,17 +224,3 @@ class Session:
         """`name` now holds `data` on disk: it is no longer pending, and must not look changed on disk on a retry."""
         self.loaded[name] = self.staged[name]
         self.stamps[name] = _hash(data)
-
-    @staticmethod
-    def _write(path: Path, text: str) -> None:
-        """Replace one file atomically with `text`, through a symlink (the link stays) and keeping the file's mode."""
-        path = Path(os.path.realpath(path))
-        if path.exists() and not os.access(path, os.W_OK):
-            raise PermissionError(f"{path.name} is read-only")
-        temp = _write_temp(path, text.encode("utf-8"))
-        try:
-            os.replace(temp, path)
-        except BaseException:
-            _unlink(temp)
-            raise
-        _sync_folder(path.parent)

@@ -285,3 +285,30 @@ def test_a_new_file_gets_the_usual_mode_not_0600(tmp_path):
     finally:
         os.umask(old)
     assert (os.stat(tmp_path / "family" / "three.yml").st_mode & 0o777) == 0o644
+
+
+def test_an_interrupt_between_replaces_removes_every_temp_file_and_keeps_the_written_one_settled(tmp_path, monkeypatch):
+    session = two_files(tmp_path)
+    real, calls = os.replace, []
+
+    def interrupted(src, dst):
+        calls.append(dst)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        real(src, dst)
+
+    monkeypatch.setattr("cronicl.tui.session.os.replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        session.commit()
+    assert sorted(p.name for p in (tmp_path / "family").iterdir()) == ["one.yml", "two.yml"]
+    assert "sex: male" in (tmp_path / "family" / "one.yml").read_text(encoding="utf-8")
+    assert session.changed_names() == ["family/two.yml"]
+
+
+def test_a_file_deleted_while_the_session_is_open_blocks_the_commit(tmp_path):
+    session = two_files(tmp_path)
+    (tmp_path / "family" / "two.yml").unlink()
+    with pytest.raises(DiskChanged) as err:
+        session.commit()
+    assert err.value.names == ["family/two.yml"]
+    assert "sex" not in (tmp_path / "family" / "one.yml").read_text(encoding="utf-8")
