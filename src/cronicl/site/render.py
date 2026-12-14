@@ -3,16 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import posixpath
 import shutil
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote
 
 import jinja2
-from markdown_it import MarkdownIt
-from markdown_it.common.utils import escapeHtml
 
 from ..core.dates import age_between, date_year, format_date, format_years, parse_date
 from .facts import fact_label
@@ -22,8 +19,9 @@ from .home import home_person
 from .kin import build_kin
 from .layout import compute_layout
 from .lineage import ancestor_outline, count_people, descendant_outline
+from .markdown import images_in, render_markdown
 from .links import page_links
-from ..core.media import ALLOWED, resolve, safe_relative
+from ..core.media import ALLOWED, resolve
 from ..core.model import Event, Tree
 from .places import group_places, place_index
 from .privacy import is_living, redact
@@ -37,53 +35,6 @@ from .sources import annotate, source_index
 from .timeline import build_timeline, event_text
 
 _PACKAGE = Path(__file__).parent
-
-
-def _media_path(src: str | None) -> str | None:
-    """The path inside media/ that a bio image names (`media/ada.jpg` is `ada.jpg`), or None for any other address.
-
-    Anything else (another host, a path that leaves media/, a file that is not an image) is not shown, so the browser
-    asks no other host and the site publishes nothing outside media/.
-    """
-    if not src or "\\" in src:
-        return None
-    parts = urlsplit(src)
-    if parts.scheme or parts.netloc:
-        return None
-    path = unquote(parts.path)
-    if path.startswith("/") or not posixpath.normpath(path).startswith("media/"):
-        return None
-    inside = posixpath.normpath(path)[len("media/"):]
-    return inside if safe_relative(inside) and inside.lower().endswith(ALLOWED) else None
-
-
-def _image(self, tokens, idx, options, env) -> str:
-    """An image from anywhere else (a tracking pixel, say) is written as its alt text: the site makes no external requests.
-
-    `env["root"]` is the way from the page that shows the text up to the site root ("" for a page there).
-    """
-    token = tokens[idx]
-    inside = _media_path(token.attrGet("src"))
-    if inside is None:
-        return escapeHtml(self.renderInlineAsText(token.children or [], options, env))
-    token.attrSet("src", (env.get("root") or "") + "media/" + quote(inside))
-    return self.image(tokens, idx, options, env)
-
-
-def _bio_images(text: str) -> set[str]:
-    """The files in media/ that the images of a text would load."""
-    found: set[str] = set()
-    for block in _markdown.parse(text or ""):
-        for token in block.children or []:
-            if token.type == "image":
-                path = _media_path(token.attrGet("src"))
-                if path:
-                    found.add(path)
-    return found
-
-
-_markdown = MarkdownIt("commonmark", {"html": False})
-_markdown.add_render_rule("image", _image)
 
 
 @dataclass
@@ -272,7 +223,7 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
         "summary": "",
         "birth": _event(person.birth),
         "death": _event(person.death),
-        "bodyHtml": _markdown.render(person.body) if person.body.strip() else "",
+        "bodyHtml": render_markdown(person.body),
         "initials": person.initials,
         "aka": [n for n in [person.nickname, *person.also] if n],
         "image": None,
@@ -418,13 +369,13 @@ def _portraits(visible: Tree, out_dir: Path, media_dir: Path | None) -> dict[str
     return images
 
 
-def _copy_bio_images(visible: Tree, intro: str, out_dir: Path, media_dir: Path | None) -> None:
+def _copyimages_in(visible: Tree, intro: str, out_dir: Path, media_dir: Path | None) -> None:
     """Copy each file in media/ that a visible person's bio, or the intro, shows. A hidden person's text is not read."""
     if media_dir is None:
         return
-    wanted = _bio_images(intro)
+    wanted = images_in(intro)
     for person in visible.people.values():
-        wanted |= _bio_images(person.body)
+        wanted |= images_in(person.body)
     for rel in sorted(wanted):
         source = resolve(media_dir, rel)
         target = out_dir / "media" / rel
@@ -451,7 +402,7 @@ def _home_context(visible: Tree, site: dict, payloads: dict, timeline: dict, rel
         key=lambda item: (item["md"], item["year"], item["id"]),
     )
     return {
-        "intro_html": _markdown.render(intro) if intro else "",
+        "intro_html": render_markdown(intro),
         "home_ref": _ref(visible, home) if home else None,
         "stats": site_stats(visible, relations, timeline),
         "on_this_day": on_this_day,
@@ -491,7 +442,7 @@ def build_site(
     timeline = build_timeline(visible, relations, living)
     payloads = {pid: person_payload(visible, pid, relations, timeline) for pid in sorted(visible.people)}
     images = _portraits(visible, out_dir, media_dir)
-    _copy_bio_images(visible, site_text(tree.site, "intro"), out_dir, media_dir)
+    _copyimages_in(visible, site_text(tree.site, "intro"), out_dir, media_dir)
     for pid, payload in payloads.items():
         payload["image"] = images.get(pid)
     index = sorted(
@@ -600,7 +551,7 @@ def build_site(
                     if pid in tree.people
                     else []
                 ),
-                bio_html=_markdown.render(visible.people[pid].body, {"root": "../../"}) if pid in visible.people and visible.people[pid].body.strip() else "",
+                bio_html=render_markdown(visible.people[pid].body if pid in visible.people else "", root="../../"),
                 gallery_person=_gallery_person(tree, pid, payload["name"], gallery, bool(payload["image"]), shared=shared_names),
                 v=versions, home=home, root="../../"
             ),
