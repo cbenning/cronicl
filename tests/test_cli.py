@@ -422,3 +422,126 @@ def test_export_reports_an_unreadable_set_aside_file(tmp_path, write_family, cap
     capsys.readouterr()
     assert run("export-gedcom", "--dir", tmp_path) == 2
     assert "gedcom-extra.yml" in _error(capsys)
+
+def test_build_refuses_an_out_folder_that_would_delete_the_data(tmp_path, write_family):
+    # A build clears data/, tree/, people/ and the like inside --out; the data folder must never be one of them.
+    for name in ("data", "tree", "people", "p"):
+        root = tmp_path / name / name
+        write_family(root, "a:\n  name: {given: A}\n")
+        assert main(["build", "--dir", str(root), "--out", str(tmp_path / name)]) == 2
+        assert (root / "family.yml").exists() and (root / "site.yml").exists()
+
+
+def test_build_refuses_to_clear_folders_it_did_not_write(tmp_path, write_family, capsys):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "hugo"
+    (out / "data").mkdir(parents=True)
+    (out / "data" / "menu.toml").write_text("x", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 2
+    assert (out / "data" / "menu.toml").exists()
+    assert "data" in capsys.readouterr().err
+
+
+def test_build_keeps_unrelated_files_and_rebuilds_its_own_output(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "site"
+    out.mkdir()
+    (out / "CNAME").write_text("family.example.org\n", encoding="utf-8")
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0  # its own output may be cleared
+    assert (out / "CNAME").read_text(encoding="utf-8") == "family.example.org\n"
+    assert (out / "index.html").exists()
+
+
+def test_build_still_clears_output_written_before_the_marker_existed(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+    (out / ".cronicl-build").unlink()  # an output folder from an older version has no marker
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+
+
+def _fail_midway(monkeypatch):
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("cronicl.site.render._write_noindex_files", boom)  # runs after the folders are written
+
+
+def test_a_build_that_fails_midway_does_not_lock_its_output_folder(tmp_path, write_family, monkeypatch):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    with monkeypatch.context() as patch:
+        _fail_midway(patch)
+        assert main(["build", "--dir", str(root), "--out", str(out)]) != 0
+    assert (out / ".cronicl-build").is_file()
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+
+
+def test_a_failed_rebuild_of_output_from_before_the_marker_does_not_lock_it(tmp_path, write_family, monkeypatch):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+    (out / ".cronicl-build").unlink()
+    with monkeypatch.context() as patch:
+        _fail_midway(patch)
+        assert main(["build", "--dir", str(root), "--out", str(out)]) != 0
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+
+
+def test_build_still_refuses_a_folder_it_did_not_write_and_leaves_no_marker(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "hugo"
+    (out / "data").mkdir(parents=True)
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 2
+    assert not (out / ".cronicl-build").exists()
+
+
+def test_init_never_overwrites_an_existing_family(tmp_path):
+    (tmp_path / "family.yml").write_text("a:\n  name: {given: A}\n", encoding="utf-8")
+    (tmp_path / "family.schema.json").write_text("{}", encoding="utf-8")
+    assert main(["init", "--dir", str(tmp_path)]) == 0
+    assert (tmp_path / "family.yml").read_text(encoding="utf-8") == "a:\n  name: {given: A}\n"
+    assert (tmp_path / "family.schema.json").read_text(encoding="utf-8") == "{}"
+    assert (tmp_path / "site.yml").is_file()
+
+
+def test_init_does_not_add_family_yml_next_to_a_family_folder(tmp_path):
+    (tmp_path / "family").mkdir()
+    (tmp_path / "family" / "a.yml").write_text("a:\n  name: {given: A}\n", encoding="utf-8")
+    assert main(["init", "--dir", str(tmp_path)]) == 0
+    assert not (tmp_path / "family.yml").exists()
+    assert main(["check", "--dir", str(tmp_path)]) == 0
+
+
+def test_build_does_not_treat_a_folder_with_two_generated_files_as_its_own(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "other"
+    (out / "data").mkdir(parents=True)
+    (out / "data" / "keep.txt").write_text("x", encoding="utf-8")
+    (out / "viewer.js").write_text("", encoding="utf-8")
+    (out / "layout.json").write_text("{}", encoding="utf-8")
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 2
+    assert (out / "data" / "keep.txt").exists()
+
+
+def test_build_refuses_when_a_data_file_is_a_link_into_the_output(tmp_path, write_family):
+    root = tmp_path / "fam"
+    write_family(root, "a:\n  name: {given: A}\n")
+    out = tmp_path / "out"
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 0
+    real = root / "family.yml"
+    (out / "data").mkdir(exist_ok=True)
+    moved = out / "data" / "family.yml"
+    real.rename(moved)
+    real.symlink_to(moved)
+    assert main(["build", "--dir", str(root), "--out", str(out)]) == 2
+    assert moved.exists()
