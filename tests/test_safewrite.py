@@ -6,7 +6,7 @@ import pytest
 
 from cronicl.cli import main
 from cronicl.core.edit import EditError
-from cronicl.core.safewrite import write_files
+from cronicl.core.safewrite import PartialWrite, write_files
 from cronicl.core.store import load_tree
 
 SAMPLE = """0 HEAD
@@ -97,3 +97,81 @@ def test_import_writes_nothing_when_one_of_its_files_cannot_be_written(tmp_path)
     ged.write_text(SAMPLE, encoding="utf-8")
     assert run("import-gedcom", ged, "--dir", tmp_path, "--apply") == 2
     assert (tmp_path / "family.yml").read_text(encoding="utf-8") == "# empty\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_the_temporary_copy_of_a_private_file_is_never_readable_by_others(tmp_path, monkeypatch):
+    path = tmp_path / "family.yml"
+    path.write_text("a: {}\n", encoding="utf-8")
+    path.chmod(0o600)
+    modes, real = [], os.fsync
+
+    def spy(fd):
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        real(fd)
+
+    monkeypatch.setattr("cronicl.core.safewrite.os.fsync", spy)
+    write_files({path: "a:\n  living: true\n"})
+    assert modes[0] & 0o077 == 0 and stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("where", ["fsync", "replace"])
+def test_an_interrupt_leaves_no_temporary_file_behind(tmp_path, monkeypatch, where):
+    one, two = tmp_path / "one.yml", tmp_path / "two.yml"
+    for path in (one, two):
+        path.write_text("a: {}\n", encoding="utf-8")
+    calls, real = [], getattr(os, where)
+
+    def interrupted(*args):
+        calls.append(args)
+        if len(calls) == (2 if where == "fsync" else 1):
+            raise KeyboardInterrupt
+        return real(*args)
+
+    monkeypatch.setattr(f"cronicl.core.safewrite.os.{where}", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        write_files({one: "a:\n  living: true\n", two: "a:\n  living: true\n"})
+    assert leftovers(tmp_path) == []
+    assert one.read_text(encoding="utf-8") == "a: {}\n" and two.read_text(encoding="utf-8") == "a: {}\n"
+
+
+def test_a_replace_that_fails_after_the_first_names_what_was_written(tmp_path, monkeypatch):
+    one, two, three = (tmp_path / f"{n}.yml" for n in ("one", "two", "three"))
+    for path in (one, two, three):
+        path.write_text("a: {}\n", encoding="utf-8")
+    calls, real = [], os.replace
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) == 2:
+            raise PermissionError("read-only")
+        return real(src, dst)
+
+    monkeypatch.setattr("cronicl.core.safewrite.os.replace", flaky)
+    with pytest.raises(PartialWrite) as err:
+        write_files({path: "a:\n  living: true\n" for path in (one, two, three)})
+    assert err.value.written == [one] and err.value.failed == [two, three]
+    assert "one.yml" in str(err.value) and "two.yml" in str(err.value)
+    assert leftovers(tmp_path) == []
+    assert "living" in one.read_text(encoding="utf-8") and "living" not in two.read_text(encoding="utf-8")
+
+
+def test_a_result_with_no_records_is_refused_when_the_file_had_some(tmp_path):
+    path = tmp_path / "family.yml"
+    path.write_text("a: {}\n", encoding="utf-8")
+    for emptied in ("", "# nothing left\n", "{}\n"):
+        with pytest.raises(EditError, match="every record"):
+            write_files({path: emptied})
+    assert path.read_text(encoding="utf-8") == "a: {}\n"
+    write_files({tmp_path / "fresh.yml": "# a new, empty family\n"})  # nothing to lose in a file that had no records
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file permissions that bind")
+def test_a_file_whose_text_is_unchanged_is_left_alone(tmp_path):
+    same, other = tmp_path / "same.yml", tmp_path / "other.yml"
+    same.write_text("a: {}\n", encoding="utf-8")
+    other.write_text("b: {}\n", encoding="utf-8")
+    same.chmod(0o444)
+    inode = same.stat().st_ino
+    write_files({same: "a: {}\n", other: "b:\n  living: true\n"})
+    assert same.stat().st_ino == inode and "living" in other.read_text(encoding="utf-8")

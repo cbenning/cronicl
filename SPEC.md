@@ -29,7 +29,8 @@ archive/        original .ged files; material set aside by import
 When one file becomes unwieldy the owner MAY instead keep a folder `family/` of `.yml` files in the same format,
 split however they like. Having both `family.yml` and `family/` is an error. All files are read as one stream, and
 a record's id MUST be unique across them. Only the `.yml` files directly in `family/` are read; a `.yaml` file or a
-subfolder there is not read and is reported, so that a branch is never lost without a word.
+subfolder there is not read and is reported, so that a branch is never lost without a word. A file whose name starts
+with a dot (a macOS `._family.yml` resource fork, an editor's hidden copy) is not read and is not reported.
 
 `family.yml` carries no version marker. The format version is the `schema_version` in `site.yml`: `3` is the only
 value in use.
