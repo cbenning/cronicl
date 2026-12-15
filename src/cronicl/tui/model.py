@@ -13,7 +13,7 @@ from ..core.family import family_files
 from ..core.issues import Issue
 from ..core.living import is_living
 from ..core.relations import Relations, build_relations
-from ..core.recordedit import _find_couple, _is_blank_document, _root
+from ..core.recordedit import find_couple, is_blank_document, mapping_root
 from ..core.search import search_people
 from ..core.textvalues import parse_int
 
@@ -81,7 +81,7 @@ class Family:
             for other, _, source, _line in self.tree.people[pid].couple_records:
                 if other in (a, b) and other != pid:
                     text = self.files.get(source, "")
-                    written = _find_couple(text, a, b)
+                    written = find_couple(text, a, b)
                     if written:
                         return written, source
         return None
@@ -217,10 +217,10 @@ class Family:
         taken = set(self.tree.people)
         for text in self.files.values():
             body = text.lstrip("\ufeff")
-            if not body.strip() or _is_blank_document(body):
+            if not body.strip() or is_blank_document(body):
                 continue
             try:
-                taken.update(k.value for k, _ in _root(body).value)
+                taken.update(k.value for k, _ in mapping_root(body).value)
             except Exception:  # noqa: BLE001 - an unreadable file adds nothing; staging refuses it anyway
                 pass
         return taken

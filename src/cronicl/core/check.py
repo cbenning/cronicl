@@ -137,7 +137,7 @@ def _date_sanity(tree: Tree, relations, issues: list[Issue]) -> None:
                 issues.append(Issue("W-CHILD-AFTER-PARENT-DEATH", f"{pid}: born ({born}) more than a year after their parent {parent_id} died ({parent_died})", person.location, _line_of(person, "birth")))
 
 
-def _guard(label: str, step, issues: list[Issue], path: str | None = None) -> None:
+def guard(label: str, step, issues: list[Issue], path: str | None = None) -> None:
     """Run one validation step; an unexpected exception becomes an issue instead of hiding every other finding."""
     try:
         step()
@@ -164,9 +164,9 @@ def check_tree(tree: Tree, load_issues: list[Issue] | None = None) -> list[Issue
         issues.extend(family_person_issues(person))
 
     for person in tree.people.values():
-        _guard(person.id, lambda person=person: person_step(person), issues, person.location)
+        guard(person.id, lambda person=person: person_step(person), issues, person.location)
 
-    _guard("dates", lambda: _date_sanity(tree, relations, issues), issues)
+    guard("dates", lambda: _date_sanity(tree, relations, issues), issues)
 
     def cycles_step() -> None:
         # every parent link: a loop through a birth line hidden by adoption counts
@@ -178,6 +178,6 @@ def check_tree(tree: Tree, load_issues: list[Issue] | None = None) -> list[Issue
             if conflict:
                 issues.append(Issue("E-GENERATION-CONFLICT", conflict))
 
-    _guard("cycles", cycles_step, issues)
+    guard("cycles", cycles_step, issues)
 
     return sorted(issues, key=lambda i: (i.path or "", i.code, i.message))

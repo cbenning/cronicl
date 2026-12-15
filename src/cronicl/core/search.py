@@ -43,7 +43,7 @@ def tokenize(text: str) -> list[str]:
     return [t for t in re.sub(r"[\W_]+", " ", stripped).split() if t]
 
 
-def _match(query: str, token: str) -> float:
+def match_score(query: str, token: str) -> float:
     if query == token:
         return 1.0
     if len(query) >= 2 and token.startswith(query):
@@ -142,7 +142,7 @@ def search_people(tree: Tree, query: str, *, today: date, limit: int = 20, cutof
             best = 0.0
             for weight, tokens in fields:
                 for token in tokens:
-                    best = max(best, weight * _match(word, token))
+                    best = max(best, weight * match_score(word, token))
             if best == 0.0:
                 total = 0.0
                 break
