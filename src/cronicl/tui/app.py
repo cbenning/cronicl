@@ -25,6 +25,10 @@ class CroniclApp(App):
     def on_mount(self) -> None:
         self.open_home()
 
+    def notify(self, message: str, *, markup: bool = False, **kwargs) -> None:
+        """Messages carry names and field values from the family, so they are shown as written, not read as markup."""
+        super().notify(message, markup=markup, **kwargs)
+
     def open_home(self) -> None:
         """Show the finder when the family loads, else the screen that helps fix that."""
         from .screens.finder import FinderScreen

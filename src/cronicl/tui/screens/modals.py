@@ -4,6 +4,7 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Input, Label, Static
 
@@ -18,8 +19,8 @@ class Message(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             if self.heading:
-                yield Label(self.heading, classes="dialog-title")
-            yield Static(self.text, id="message-text")
+                yield Label(Content(self.heading), classes="dialog-title")
+            yield Static(Content(self.text), id="message-text")
             yield Label("Enter closes", classes="hint")
 
     def action_close(self) -> None:
@@ -36,8 +37,8 @@ class Confirm(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             if self.heading:
-                yield Label(self.heading, classes="dialog-title")
-            yield Static(self.text, id="confirm-text")
+                yield Label(Content(self.heading), classes="dialog-title")
+            yield Static(Content(self.text), id="confirm-text")
             yield Label(f"y / Enter: {self.yes_label}    n / Esc: cancel", classes="hint")
 
     def action_yes(self) -> None:
@@ -56,7 +57,7 @@ class Prompt(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Label(self.question, classes="dialog-title")
+            yield Label(Content(self.question), classes="dialog-title")
             yield Input(value=self.value, placeholder=self.placeholder, id="prompt-input")
             yield Label("Enter accepts    Esc cancels", classes="hint")
 

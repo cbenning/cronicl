@@ -4,6 +4,7 @@ from __future__ import annotations
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.markup import escape
 from textual.screen import Screen
 from textual.widgets import Footer, OptionList, Static
 from textual.widgets.option_list import Option
@@ -109,12 +110,12 @@ class PersonScreen(Screen):
     def rebuild(self, keep: str | None = None) -> None:
         family = self.family
         person = family.tree.people[self.pid]
-        head = f"[b]{person.display_name}[/b]  [dim]{family.years_of(self.pid)}[/dim]"
+        head = f"[b]{escape(person.display_name)}[/b]  [dim]{escape(family.years_of(self.pid))}[/dim]"
         from ...core.living import is_living
 
         if is_living(person, family.today, family.cutoff):
             head += "  [yellow]● living[/yellow]"
-        head += f"   [dim]{self.pid}  {person.source}:{person.line}[/dim]"
+        head += f"   [dim]{escape(self.pid)}  {escape(str(person.source))}:{person.line}[/dim]"
         self.query_one("#person-head", Static).update(head)
 
         options: list[Option] = []

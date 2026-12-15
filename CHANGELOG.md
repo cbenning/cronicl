@@ -87,6 +87,9 @@
 - Fix: in the terminal app, adding a key under a value that is not a mapping (a `name` written as plain text, a
   `birth` written as a list) is refused with a message instead of crashing the app, and an unexpected error in any edit
   is reported without ending the session or losing what is staged. (#58)
+- Fix: in the terminal app, a name or value containing square brackets (`[/b]`, `[x=`) no longer crashes the app: the
+  person header, the "Use ..." and "Added: ..." rows, confirmations, messages and notifications show it as written.
+  (#59)
 
 ## 1.4.1
 

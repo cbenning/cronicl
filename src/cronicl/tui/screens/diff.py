@@ -5,6 +5,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
+from textual.markup import escape
 from textual.screen import Screen
 from textual.widgets import Footer, Label, Static
 
@@ -52,24 +53,24 @@ class DiffScreen(Screen[str]):
         except DiskChanged as exc:
             self.stale = True
             self.query_one("#diff-message", Label).update(
-                f"[b red]{', '.join(exc.names)} changed on disk since it was loaded.[/] Nothing was written. r reloads from disk (dropping your changes); Esc keeps editing."
+                f"[b red]{escape(', '.join(exc.names))} changed on disk since it was loaded.[/] Nothing was written. r reloads from disk (dropping your changes); Esc keeps editing."
             )
             return
         except Unreadable as exc:
-            self.query_one("#diff-message", Label).update(f"[b red]{exc}[/] Nothing was written. Esc keeps editing.")
+            self.query_one("#diff-message", Label).update(f"[b red]{escape(str(exc))}[/] Nothing was written. Esc keeps editing.")
             return
         except ReloadFailed as exc:
             self.query_one("#diff-text", Static).update(diff_text(self.session))
-            self.query_one("#diff-message", Label).update(f"[b yellow]All changes were written, but reading the files back failed: {exc.__cause__}.[/] Esc goes back.")
+            self.query_one("#diff-message", Label).update(f"[b yellow]All changes were written, but reading the files back failed: {escape(str(exc.__cause__))}.[/] Esc goes back.")
             return
         except PartialWrite as exc:
             self.query_one("#diff-text", Static).update(diff_text(self.session))  # the written files are no longer pending
             self.query_one("#diff-message", Label).update(
-                f"[b red]Wrote {self._names(exc.written)}, but could not write {self._names(exc.failed)}: {exc.cause.strerror or exc.cause}.[/] The rest is still staged. Esc keeps editing."
+                f"[b red]Wrote {escape(self._names(exc.written))}, but could not write {escape(self._names(exc.failed))}: {escape(str(exc.cause.strerror or exc.cause))}.[/] The rest is still staged. Esc keeps editing."
             )
             return
         except (OSError, UnicodeDecodeError, EditError) as exc:
-            self.query_one("#diff-message", Label).update(f"[b red]Could not write: {exc}.[/] Nothing was written; your changes are still staged. Esc keeps editing.")
+            self.query_one("#diff-message", Label).update(f"[b red]Could not write: {escape(str(exc))}.[/] Nothing was written; your changes are still staged. Esc keeps editing.")
             return
         self.dismiss("written")
 
@@ -88,6 +89,6 @@ class DiffScreen(Screen[str]):
             try:
                 self.session.reload()
             except (OSError, UnicodeDecodeError) as exc:
-                self.query_one("#diff-message", Label).update(f"[b red]Could not reload: {exc}.[/]")
+                self.query_one("#diff-message", Label).update(f"[b red]Could not reload: {escape(str(exc))}.[/]")
                 return
             self.dismiss("reloaded")

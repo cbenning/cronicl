@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from textual.app import ComposeResult
+from textual.content import Content
 from textual.screen import Screen
 from textual.widgets import Footer, Label, OptionList
 from textual.widgets.option_list import Option
@@ -17,7 +18,7 @@ class StartScreen(Screen):
 
     def compose(self) -> ComposeResult:
         yield Label("cronicl", id="start-title")
-        yield Label(f"There is no family file in {self.app.data_dir}", id="start-sub")
+        yield Label(Content(f"There is no family file in {self.app.data_dir}"), id="start-sub")
         yield OptionList(
             Option("Start a new family here", id="init"),
             Option("Import a GEDCOM file…", id="import"),

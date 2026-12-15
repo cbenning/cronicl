@@ -4,6 +4,8 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.content import Content
+from textual.markup import escape
 from textual.screen import ModalScreen
 from textual.widgets import Input, Label
 
@@ -20,7 +22,7 @@ class NewPersonScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Label(self.heading, classes="dialog-title")
+            yield Label(Content(self.heading), classes="dialog-title")
             yield Input(placeholder="given names", id="given")
             yield Input(placeholder="surname", id="surname")
             yield Input(placeholder="id", id="new-id")
@@ -50,7 +52,7 @@ class NewPersonScreen(ModalScreen):
             error.update("[b red]The id uses lower-case letters, digits and single hyphens[/]")
             return
         if new_id in self.taken:
-            error.update(f"[b red]{new_id} is already someone else[/]")
+            error.update(f"[b red]{escape(new_id)} is already someone else[/]")
             return
         self.dismiss(
             {

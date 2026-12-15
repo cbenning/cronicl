@@ -7,6 +7,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Input, Label, OptionList
 from textual.widgets.option_list import Option
@@ -80,7 +81,7 @@ class PaletteScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog tall"):
-            yield Label(self.heading, classes="dialog-title")
+            yield Label(Content(self.heading), classes="dialog-title")
             yield Input(placeholder="Search fields: nick, resid, parent…", id="query")
             yield OptionList(id="fields")
             yield Label("Enter adds · Esc cancels", classes="hint")
