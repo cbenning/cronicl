@@ -102,7 +102,7 @@ def confirm_discard(screen: ModalScreen, changed: bool, result) -> None:
         if yes:
             screen.dismiss(result)
 
-    screen.app.push_screen(Confirm("Throw away what you typed?", "Discard"), answered)
+    screen.app.push_screen(Confirm("Throw away what you typed?", "Discard", enter_confirms=False), answered)
 
 
 DATE_EXAMPLES = (
@@ -167,7 +167,7 @@ class ChoiceEditor(_Base):
             if self.free:
                 yield Input(value="", placeholder="type to search, or type a value of your own", id="typed")
             yield OptionList(id="choices")
-            yield Label("Enter picks · Esc cancels", classes="hint")
+            yield Label("Enter keeps what you typed · ↓ picks a match · Esc cancels" if self.free else "Enter picks · Esc cancels", classes="hint")
 
     def on_mount(self) -> None:
         self._fill("")
@@ -278,7 +278,7 @@ class PeoplePicker(_Base):
 
         people = self.query_one("#people", OptionList)
         people.clear_options()
-        rows = [r for r in self.family.rows(query, limit=200) if r.id not in self.exclude]
+        rows = self.family.rows(query, limit=200, exclude=self.exclude)
         options = [Option(row_text(r, dialog_room(self.app)), id=r.id) for r in rows]
         if self.allow_new:
             options.append(Option("＋ New person…", id=self.NEW))

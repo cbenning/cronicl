@@ -95,6 +95,9 @@
   (#60)
 - Fix: in the terminal app, Ctrl+Q asks before it quits while the raw record pane or the bio editor holds text you
   typed, as Esc already does. (#61)
+- Fix: in the terminal app, Enter on the "Throw away what you typed?" question keeps the text instead of discarding it
+  (y discards), the person picker no longer shows only "New person..." when the first 200 people are already excluded,
+  and the free-choice hint says that Enter keeps what you typed. (#62)
 
 ## 1.4.1
 
