@@ -54,7 +54,6 @@ def redact(
                 parents=remap(person.parents),
                 adoptive_parents=remap(person.adoptive_parents),
                 spouse=remap(person.spouse),
-                children=remap(person.children),
                 partnerships=[Partnership(id_of[p.with_id]) for p in person.partnerships if p.with_id in id_of],
             )
         else:
@@ -71,7 +70,6 @@ def redact(
                 parents=remap(person.parents),
                 adoptive_parents=remap(person.adoptive_parents),
                 spouse=remap(person.spouse),
-                children=remap(person.children),
                 partnerships=partnerships,
                 path=None,
             )

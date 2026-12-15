@@ -25,7 +25,6 @@ class Partnership:
     note: str | None = None
     cite: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
-    distinct: bool = False  # read from a couple's events: one partnership of its own, never merged with another
 
 
 @dataclass
@@ -64,7 +63,6 @@ class Person:
     parents: list[str] = field(default_factory=list)  # birth parents
     adoptive_parents: list[str] = field(default_factory=list)
     spouse: list[str] = field(default_factory=list)
-    children: list[str] = field(default_factory=list)
     partnerships: list[Partnership] = field(default_factory=list)
     events: list[LifeEvent] = field(default_factory=list)
     gedcom_id: str | None = None

@@ -91,7 +91,7 @@ def test_hidden_mode_removes_living_people_and_every_reference(make_tree):
     out = redact(family(make_tree), mode="hidden", today=TODAY, salt="s")
     assert set(out.people) == {"smith-john", "brown-mary"}
     for person in out.people.values():
-        for ref in person.parents + person.spouse + person.children:
+        for ref in person.parents + person.spouse:
             assert ref in out.people
         for marriage in person.partnerships:
             assert marriage.with_id in out.people
