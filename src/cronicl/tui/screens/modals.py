@@ -28,21 +28,27 @@ class Message(ModalScreen[None]):
 
 
 class Confirm(ModalScreen[bool]):
-    BINDINGS = [Binding("y,enter", "yes", "Yes"), Binding("n,escape", "no", "No")]
+    """A yes/no question. Enter answers yes, or no when `enter_confirms` is off (a question about throwing text away)."""
 
-    def __init__(self, text: str, yes: str = "Yes", title: str = "") -> None:
+    BINDINGS = [Binding("y", "yes", "Yes"), Binding("n,escape", "no", "No"), Binding("enter", "enter", show=False)]
+
+    def __init__(self, text: str, yes: str = "Yes", title: str = "", enter_confirms: bool = True) -> None:
         super().__init__()
-        self.text, self.yes_label, self.heading = text, yes, title
+        self.text, self.yes_label, self.heading, self.enter_confirms = text, yes, title, enter_confirms
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             if self.heading:
                 yield Label(Content(self.heading), classes="dialog-title")
             yield Static(Content(self.text), id="confirm-text")
-            yield Label(f"y / Enter: {self.yes_label}    n / Esc: cancel", classes="hint")
+            hint = f"y / Enter: {self.yes_label}    n / Esc: cancel" if self.enter_confirms else f"y: {self.yes_label}    n / Esc / Enter: cancel"
+            yield Label(hint, classes="hint")
 
     def action_yes(self) -> None:
         self.dismiss(True)
+
+    def action_enter(self) -> None:
+        self.dismiss(self.enter_confirms)
 
     def action_no(self) -> None:
         self.dismiss(False)

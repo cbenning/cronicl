@@ -150,7 +150,7 @@ class CroniclApp(App):
             if isinstance(self.screen, Confirm):
                 self.notify("Answer the question first.")
             else:
-                self.push_screen(Confirm("Throw away what you typed and quit?", "Quit"), lambda yes: yes and self._quit())
+                self.push_screen(Confirm("Throw away what you typed and quit?", "Quit", enter_confirms=False), lambda yes: yes and self._quit())
             return
         self._quit()
 

@@ -175,17 +175,19 @@ class Family:
                 counts[pid] = counts.get(pid, 0) + 1
         return counts
 
-    def rows(self, query: str = "", limit: int = 200) -> list[Row]:
+    def rows(self, query: str = "", limit: int = 200, exclude: frozenset | set = frozenset()) -> list[Row]:
+        """People matching `query` (everyone when empty), at most `limit`, never one of `exclude`: those are left out
+        before the limit applies, so a long exclusion list cannot empty the result."""
         counts = self.counts()
         query = query.strip()
         if not query:
             ordered = sorted(self.tree.people.values(), key=lambda p: ((p.surname or "").casefold(), (p.given or "").casefold(), p.id))
-            return [self._row(p.id, counts) for p in ordered[:limit]]
+            return [self._row(p.id, counts) for p in [p for p in ordered if p.id not in exclude][:limit]]
         try:
-            hits = search_people(self.tree, query, today=self.today, limit=limit)
+            hits = search_people(self.tree, query, today=self.today, limit=limit + len(exclude))
         except ValueError:
             return []
-        return [self._row(h.id, counts) for h in hits]
+        return [self._row(h.id, counts) for h in [h for h in hits if h.id not in exclude][:limit]]
 
     def places(self) -> list[str]:
         """Every place written in the family, the most used first."""
