@@ -47,8 +47,12 @@ class ProblemScreen(Screen):
         if issue is None or not issue.path:
             return
         path = Path(self.app.data_dir) / issue.path
-        with self.app.suspend():
-            subprocess.run([*shlex.split(editor_command()), f"+{issue.line or 1}", str(path)])
+        try:
+            with self.app.suspend():
+                subprocess.run([*shlex.split(editor_command()), f"+{issue.line or 1}", str(path)])
+        except (OSError, ValueError) as exc:  # no such editor, or $EDITOR cannot be split
+            self.app.notify(f"Could not start the editor: {exc}", severity="error")
+            return
         self.app.open_home()
 
     def action_reload(self) -> None:

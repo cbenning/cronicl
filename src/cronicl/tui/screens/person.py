@@ -9,8 +9,9 @@ from textual.widgets import Footer, OptionList, Static
 from textual.widgets.option_list import Option
 
 from ...core.catalog import FIELDS
+from ...core.relations import all_children, all_parents
 from ..session import Unreadable
-from ...core.recordedit import EditRefused, add_couple_event, add_couple_record, couple_key, list_add, record_data, remove, set_value
+from ...core.recordedit import EditRefused, add_couple_event, add_couple_record, couple_key, list_add, record_data, record_text, remove, set_value
 from ..recordview import Row, build
 from ..widgets import fit, room
 from .editors import ChoiceEditor, PeoplePicker, TextEditor, ancestors, catalog_key, descendants, editor_for
@@ -271,12 +272,23 @@ class PersonScreen(Screen):
         self._stage(source, build, row.path)
 
     def _jump_to(self, issue) -> None:
+        if self._highlight_issue(issue):
+            return
+        owners = self.family.owners(issue)  # a couple record belongs to both partners; its rows show once expanded
+        partner = next((p for p in owners if p != self.pid and p not in self.expanded), None) if self.pid in owners else None
+        if partner is not None:
+            self.expanded.add(partner)
+            self.rebuild()
+            self._highlight_issue(issue)
+
+    def _highlight_issue(self, issue) -> bool:
         widget = self.query_one("#record", OptionList)
         for i in range(widget.option_count):
             target = self.targets.get(widget.get_option_at_index(i).id)
             if target and target[0] in ("row", "couple_row") and any((p.code, p.line) == (issue.code, issue.line) for p in target[-1].problems):
                 widget.highlighted = i
-                return
+                return True
+        return False
 
     def action_warnings(self) -> None:
         self.app.open_warnings()
@@ -472,29 +484,42 @@ class PersonScreen(Screen):
 
     def action_raw(self) -> None:
         kind, partner, key, source = self._record_context()
+        try:
+            record_text(self.app.session.staged[source], key)
+        except EditRefused:
+            self.app.notify(f"There is no “{key}” record yet; add an event to the couple first", severity="warning")
+            return
         self.app.push_screen(RawScreen(self.app.session, key, source))
 
     # ---- relationships -----------------------------------------------------------------------------------------------
     def _own_source(self) -> str:
         return self.family.tree.people[self.pid].source
 
-    def _open_nested(self, pid: str) -> None:
+    def _open_nested(self, pid: str | None) -> None:
+        if pid is None:  # staging the new person was refused; the app has said why
+            return
         self.app.push_screen(PersonScreen(pid, nested=True))
 
     def _new_parent(self, then) -> None:
-        """Create a person with no parents, call `then(new id)` to link them, and open them nested."""
+        """Create a person with no parents, call `then(new id)` to link them, and open them nested.
+
+        When `then` answers False the link was refused, and the new person is taken back out rather than left staged."""
+        session = self.app.session
+        before = session.snapshot()
 
         def made(pid: str) -> None:
-            then(pid)
-            self._open_nested(pid)
+            if then(pid) is False:
+                session.restore(before)
+            else:
+                self._open_nested(pid)
 
         self.app.create_person(self._own_source(), None, made)
 
     def _add_partner(self) -> None:
         family = self.family
         relations = family.relations
-        children = {k for cid in relations.couples_of.get(self.pid, []) for k in relations.kids.get(cid, [])}
-        exclude = {self.pid} | set(relations.parents.get(self.pid, [])) | children | {p for cid in relations.couples_of.get(self.pid, []) for p in relations.couples[cid].partners}
+        partners = {p for cid in relations.couples_of.get(self.pid, []) for p in relations.couples[cid].partners}
+        exclude = {self.pid} | set(all_parents(relations, self.pid)) | set(all_children(relations, self.pid)) | partners
 
         def picked(value) -> None:
             if value is None:
@@ -521,8 +546,7 @@ class PersonScreen(Screen):
     def _add_child(self) -> None:
         family = self.family
         relations = family.relations
-        children = {k for cid in relations.couples_of.get(self.pid, []) for k in relations.kids.get(cid, [])}
-        exclude = {self.pid} | ancestors(family, self.pid) | children
+        exclude = {self.pid} | ancestors(family, self.pid) | set(all_children(relations, self.pid))
 
         def picked(value) -> None:
             if value == PeoplePicker.NEW:  # existing people are linked as they are picked, in pick_child
@@ -537,6 +561,8 @@ class PersonScreen(Screen):
         """Make `child` a child of this person; False when that was refused."""
         family = self.family
         person = family.tree.people[child]
+        if self.pid in all_parents(family.relations, child):
+            return True  # already their parent (an adoptive one, say): nothing to add
         if len(person.parents) >= 2:
             self.app.notify(f"{family.name_of(child)} already has two parents", severity="warning")
             return False

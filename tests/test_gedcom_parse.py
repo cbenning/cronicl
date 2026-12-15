@@ -59,3 +59,56 @@ def test_decode_rejects_ansel():
 def test_decode_rejects_invalid_utf8():
     with pytest.raises(GedcomError):
         decode_gedcom(b"0 HEAD\n1 CHAR UTF-8\n1 NAME \xff\xfe\n")
+
+
+@pytest.mark.parametrize("charset, encoded", [("ISO-8859-1", "latin-1"), ("LATIN1", "latin-1"), ("MACINTOSH", "mac_roman")])
+def test_decode_latin1_and_macintosh(charset, encoded):
+    data = f"0 HEAD\n1 CHAR {charset}\n0 @I1@ INDI\n1 NAME René /Dupé/\n".encode(encoded)
+    assert "René /Dupé/" in decode_gedcom(data)
+
+
+# Bad input: no traceback, no slowdown (#38) --------------------------------------------------------------------
+
+
+def test_deeply_nested_lines_parse_and_are_set_aside_without_recursion():
+    from cronicl.core.gedcom import import_nodes
+
+    text = "0 @I1@ INDI\n1 NAME A /B/\n" + "".join(f"{i} _X v{i}\n" for i in range(1, 3000)) + "0 TRLR\n"
+    nodes, _ = parse_nodes(text)
+    [person] = import_nodes(nodes).people
+    assert person.gedcom_extra.count("\n") == 2998 and person.gedcom_extra.endswith("2999 _X v2999")
+
+
+def test_many_conc_lines_join_in_linear_time():
+    import time
+
+    text = "0 @I1@ INDI\n1 NOTE x\n" + "".join("2 CONC " + "y" * 80 + "\n" for _ in range(50_000))
+    started = time.perf_counter()
+    nodes, _ = parse_nodes(text)
+    assert time.perf_counter() - started < 2
+    assert len(nodes[0].children[0].value) == 1 + 80 * 50_000
+
+
+def test_a_level_number_too_long_to_read_is_a_warning():
+    nodes, issues = parse_nodes("0 @I1@ INDI\n" + "9" * 5000 + " NAME A /B/\n1 SEX M\n")
+    assert [c.tag for c in nodes[0].children] == ["SEX"]
+    assert [i.code for i in issues] == ["W-GEDCOM-LINE"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        codecs.BOM_UTF8 + b"0 HEAD\n1 NAME \xff\n",
+        "0 HEAD\n1 CHAR UNICODE\n".encode("utf-16")[:-1],
+        b"0 HEAD\n1 CHAR UNICODE\n0 @I1@ INDI\n\x00\xd8",
+    ],
+)
+def test_bytes_that_do_not_decode_are_a_gedcom_error(data):
+    with pytest.raises(GedcomError):
+        decode_gedcom(data)
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_decode_utf16_without_a_bom(encoding):
+    data = "0 HEAD\n1 CHAR UNICODE\n0 @I1@ INDI\n1 NAME Zoë /B/\n".encode(encoding)
+    assert "Zoë" in decode_gedcom(data)

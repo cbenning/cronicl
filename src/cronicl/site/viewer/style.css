@@ -11,7 +11,8 @@
   /* names the tree and timeline CSS already use */
   --edge: #8a8f98; --node: var(--surface); --node-line: #5b6470; --sel: var(--accent);
   --line: #a0a9b6; /* resting connectors: quiet, but still a solid line at fit zoom */
-  --box-line: #bcc4cf; /* resting box outlines */
+  --box-line: #87909c; /* resting box outlines: 3:1 against the box, the least that can be told apart */
+  --on-accent: #ffffff; /* text on an accent-coloured fill */
   /* a selected person's relatives, by relationship */
   --role-parent: oklch(0.58 0.10 55); --role-partner: oklch(0.58 0.09 355);
   --role-child: oklch(0.57 0.09 160); --role-sibling: oklch(0.55 0.09 290);
@@ -28,7 +29,8 @@
     --accent: oklch(0.78 0.09 250); --shadow: none;
     --edge: #6b7380; --node-line: #8b95a3;
     --line: #667082;
-    --box-line: #4a5361;
+    --box-line: #6b7585;
+    --on-accent: #171614;
     --role-parent: oklch(0.76 0.09 55); --role-partner: oklch(0.76 0.08 355);
     --role-child: oklch(0.76 0.08 160); --role-sibling: oklch(0.74 0.08 290);
     --lin-old: oklch(0.74 0.09 35); --lin-mid: oklch(0.74 0.06 285); --lin-new: oklch(0.78 0.08 190);
@@ -44,7 +46,9 @@ a { color: var(--accent); }
 .bar h1 { font-size: 1.1rem; margin: 0; }
 #search { padding: .35rem .5rem; min-width: 14rem; }
 #results { position: absolute; top: 100%; left: 12rem; z-index: 5; list-style: none; margin: 0; padding: 0; background: var(--node); border: 1px solid var(--node-line); max-height: 16rem; overflow: auto; }
-#results button { display: block; width: 100%; text-align: left; padding: .4rem .6rem; border: 0; background: none; font: inherit; cursor: pointer; }
+#results li { display: block; padding: .4rem .6rem; cursor: pointer; }
+#results li:hover, #results li[aria-selected="true"] { background: var(--surface-2); }
+#results li[aria-selected="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
 main { flex: 1; display: flex; min-height: 0; }
 .site-page main { display: block; flex: none; }
 #views { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
@@ -79,6 +83,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .node:hover rect { stroke: var(--sel); stroke-width: 1.75px; } /* hover accents only the node under the pointer */
 .node.selected rect { stroke: var(--sel); stroke-width: 2px; }
 .node { cursor: pointer; }
+.node:focus { outline: none; }
+#tree .node:focus-visible rect { stroke: var(--sel); stroke-width: 3px; }
+#tree:focus-visible { outline-offset: -2px; }
 .node text { fill: currentColor; font-size: 13px; pointer-events: none; }
 .node .years { font-size: 11px; opacity: .7; }
 .node.selected .name { font-weight: 600; }
@@ -294,7 +301,7 @@ img.avatar { object-fit: cover; }
 .map-view:focus-visible { outline: 2px solid var(--accent, #7a3e65); }
 .map-tiles, .map-markers { position: absolute; inset: 0; }
 .map-tile { position: absolute; width: 256px; height: 256px; user-select: none; max-width: none; }
-.map-marker { position: absolute; transform: translate(-50%, -50%); min-width: 1.6rem; height: 1.6rem; padding: 0 .35rem; border-radius: 999px; border: 2px solid #fff; background: var(--accent, #7a3e65); color: #fff; font-size: .8rem; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.map-marker { position: absolute; transform: translate(-50%, -50%); min-width: 1.6rem; height: 1.6rem; padding: 0 .35rem; border-radius: 999px; border: 2px solid #fff; background: var(--accent, #7a3e65); color: var(--on-accent, #fff); font-size: .8rem; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
 .map-controls { position: absolute; top: .5rem; left: .5rem; display: flex; flex-direction: column; gap: .25rem; }
 .map-controls button { min-width: 2rem; height: 2rem; border: 1px solid #888; background: #fff; color: #222; border-radius: 4px; cursor: pointer; }
 .map-attribution { position: absolute; right: 0; bottom: 0; padding: .1rem .4rem; font-size: .7rem; background: rgba(255,255,255,.8); color: #333; }

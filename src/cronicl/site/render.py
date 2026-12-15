@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from dataclasses import dataclass, field
 from datetime import date
@@ -9,16 +10,16 @@ from pathlib import Path
 from urllib.parse import quote
 
 import jinja2
-from markdown_it import MarkdownIt
 
 from ..core.dates import age_between, date_year, format_date, format_years, parse_date
 from .facts import fact_label
 from .focus import focus_people, focus_tree, hidden_counts
-from .galleries import gallery_config
+from .galleries import gallery_config, namesakes
 from .home import home_person
 from .kin import build_kin
 from .layout import compute_layout
 from .lineage import ancestor_outline, count_people, descendant_outline
+from .markdown import images_in, render_markdown
 from .links import page_links
 from ..core.media import ALLOWED, resolve
 from ..core.model import Event, Tree
@@ -26,15 +27,14 @@ from .places import group_places, place_index
 from .privacy import is_living, redact
 from ..core.relations import Relations, build_relations
 from .settings import place_groups, privacy_settings, site_text
-from ..core.slug import fold_slug, folds_cleanly, slugify
-from .stats import site_stats
+from ..core.slug import fold_slug, folds_cleanly
+from .stats import site_stats, surname_anchors, surname_key
 from ..core.textvalues import cites_of, parse_bool
 from .mapdata import map_markers, map_settings, place_coords
 from .sources import annotate, source_index
 from .timeline import build_timeline, event_text
 
 _PACKAGE = Path(__file__).parent
-_markdown = MarkdownIt("commonmark", {"html": False})
 
 
 @dataclass
@@ -46,6 +46,11 @@ class BuildSummary:
 
 def dumps(obj) -> str:
     return json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+
+
+def dumps_compact(obj) -> str:
+    """JSON without indentation, for the per-person focus layouts: there is one per person, and only the viewer reads them."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
 
 
 def _env() -> jinja2.Environment:
@@ -90,12 +95,14 @@ def _siblings(tree: Tree, rel: Relations, pid: str) -> list[dict]:
                 via = [{"id": x, "name": tree.people[x].display_name} for x in shared]
                 found[other] = {**_ref(tree, other), "type": kind, "via": via}
 
-    def key(ref: dict):
-        person = tree.people[ref["id"]]
-        year = date_year(person.birth.date) if person.birth else None
-        return (year is None, year or 0, ref["name"].lower(), ref["id"])
+    return sorted(found.values(), key=lambda ref: _birth_order(tree, ref))
 
-    return sorted(found.values(), key=key)
+
+def _birth_order(tree: Tree, ref: dict):
+    """Sort key for siblings and children: birth year (unknown last), then name."""
+    person = tree.people[ref["id"]]
+    year = date_year(person.birth.date) if person.birth else None
+    return (year is None, year or 0, ref["name"].lower(), ref["id"])
 
 
 _TYPE_WORD = {
@@ -122,11 +129,8 @@ def partnership_text(type_, start, end, end_reason, place) -> str:
 
 
 def _partnership(entry) -> dict:
-    return {
-        "type": entry.type, "start": entry.start, "end": entry.end, "end_reason": entry.end_reason,
-        "place": entry.place, "note": entry.note,
-        "text": partnership_text(entry.type, entry.start, entry.end, entry.end_reason, entry.place),
-    }
+    """Only the line a page shows: a field no page shows (such as the couple's note) would be public without the owner seeing it."""
+    return {"text": partnership_text(entry.type, entry.start, entry.end, entry.end_reason, entry.place)}
 
 
 def _event_origin(tree: Tree, source: dict) -> tuple[str | None, list[str]]:
@@ -187,7 +191,7 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
         children += [
             {**_ref(tree, c), **({"note": "adopted"} if rel.adoptive_parents.get(c) else {})} for c in rel.kids.get(cid, [])
         ]
-    children.sort(key=lambda r: (r["name"].lower(), r["id"]))
+    children.sort(key=lambda r: _birth_order(tree, r))
     birth_date = person.birth.date if person.birth else None
     death_date = person.death.date if person.death else None
     born = parse_date(birth_date)
@@ -211,7 +215,7 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
     facts = [
         {
             "label": fact_label(entry.type),
-            "text": entry.value or entry.place or entry.date or entry.start or "",
+            "text": ", ".join(part for part in (entry.value, entry.place, format_date(entry.date or entry.start)) if part),
             "note": entry.note,
             "cite": list(entry.cite),
         }
@@ -226,7 +230,7 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
         "summary": "",
         "birth": _event(person.birth),
         "death": _event(person.death),
-        "bodyHtml": _markdown.render(person.body) if person.body.strip() else "",
+        "bodyHtml": render_markdown(person.body),
         "initials": person.initials,
         "aka": [n for n in [person.nickname, *person.also] if n],
         "image": None,
@@ -245,14 +249,17 @@ def person_payload(tree: Tree, pid: str, relations: Relations | None = None, tim
     return payload
 
 
-def _gallery_person(tree: Tree, pid: str, name: str, gallery: dict | None, has_image: bool) -> dict | None:
+def _gallery_person(tree: Tree, pid: str, name: str, gallery: dict | None, has_image: bool, *, shared: dict) -> dict | None:
     """What the browser needs to find this person in the gallery; None when the page must carry no gallery block.
 
     Only people who exist in the original tree and have a name qualify, so a redacted living person never does.
     A name with letters that cannot be folded to ASCII has no derived key (it could match the wrong person); it needs gallery_id.
+    So does a name `shared` with anyone else in the original tree (see `namesakes`): it could find a living namesake's photos.
     """
     original = tree.people.get(pid)
     if gallery is None or original is None or not (original.given or original.surname):
+        return None
+    if not original.gallery_id and pid in shared:
         return None
     key = original.gallery_id or (fold_slug(name) if folds_cleanly(name) else "")
     if not key:
@@ -272,6 +279,29 @@ def _write(path: Path, text: str) -> None:
 
 _GENERATED_DIRS = ("data", "p", "focus", "people", "places", "relate", "media", "tree", "timeline", "sources", "map")
 _GENERATED_FILES = ("index.html", "tree.html", "layout.json", "index.json", "timeline.json", "viewer.js", "style.css", "site.js", "kin.js", "kin.json", "gallery.js", "map.js", "map.json")
+
+# A build leaves this file in its output folder, so the next build knows the folders it clears are its own.
+BUILD_MARKER = ".cronicl-build"
+BUILD_MARKER_TEXT = "written by cronicl build; the next build may replace what it wrote here\n"
+
+
+class OutputRefused(Exception):
+    """The output folder holds files a build would delete but did not write."""
+
+
+def clears(out_dir: Path, path: Path) -> bool:
+    """Whether building into out_dir would delete path (or something that contains it)."""
+    path = Path(path).resolve()
+    for name in _GENERATED_DIRS:
+        target = (Path(out_dir) / name).resolve()
+        if path == target or target in path.parents:
+            return True
+    return any(path == (Path(out_dir) / name).resolve() for name in _GENERATED_FILES)
+
+
+def _own_output(out_dir: Path) -> bool:
+    # Output from before the marker existed is recognised by three files only a cronicl build writes.
+    return (out_dir / BUILD_MARKER).is_file() or all((out_dir / name).is_file() for name in ("viewer.js", "layout.json", "index.json"))
 
 
 NOINDEX_MARK = "# written by cronicl (noindex: true)"
@@ -302,7 +332,20 @@ def _write_noindex_files(out_dir: Path, on: bool) -> list[str]:
 
 
 def _clear_generated(out_dir: Path) -> None:
-    """Remove what a previous build wrote, so a person who became private cannot linger in the output."""
+    """Remove what a previous build wrote, so a person who became private cannot linger in the output.
+
+    Refuses when the folder holds any of those names but was not written by a build: they belong to someone else.
+    """
+    if not _own_output(out_dir):
+        foreign = [name for name in _GENERATED_DIRS + _GENERATED_FILES if os.path.lexists(out_dir / name)]
+        if foreign:
+            raise OutputRefused(
+                f"{out_dir} already holds {', '.join(foreign)}, which a build would replace but did not write; "
+                "choose an empty or new output folder"
+            )
+    # Claim the folder before deleting or writing anything: a build that fails midway must not leave a folder
+    # that the next build no longer recognises as its own.
+    _write(out_dir / BUILD_MARKER, BUILD_MARKER_TEXT)
     for name in _GENERATED_DIRS:
         shutil.rmtree(out_dir / name, ignore_errors=True)
     for name in _GENERATED_FILES:
@@ -333,6 +376,21 @@ def _portraits(visible: Tree, out_dir: Path, media_dir: Path | None) -> dict[str
     return images
 
 
+def _copyimages_in(visible: Tree, intro: str, out_dir: Path, media_dir: Path | None) -> None:
+    """Copy each file in media/ that a visible person's bio, or the intro, shows. A hidden person's text is not read."""
+    if media_dir is None:
+        return
+    wanted = images_in(intro)
+    for person in visible.people.values():
+        wanted |= images_in(person.body)
+    for rel in sorted(wanted):
+        source = resolve(media_dir, rel)
+        target = out_dir / "media" / rel
+        if source is not None and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+
 def _home_context(visible: Tree, site: dict, payloads: dict, timeline: dict, relations: Relations, home: str) -> dict:
     """Everything the home page prints, derived from the redacted tree."""
     names = {pid: person.display_name for pid, person in visible.people.items()}
@@ -351,7 +409,7 @@ def _home_context(visible: Tree, site: dict, payloads: dict, timeline: dict, rel
         key=lambda item: (item["md"], item["year"], item["id"]),
     )
     return {
-        "intro_html": _markdown.render(intro) if intro else "",
+        "intro_html": render_markdown(intro),
         "home_ref": _ref(visible, home) if home else None,
         "stats": site_stats(visible, relations, timeline),
         "on_this_day": on_this_day,
@@ -359,19 +417,21 @@ def _home_context(visible: Tree, site: dict, payloads: dict, timeline: dict, rel
 
 
 def _people_groups(visible: Tree, index: list[dict]) -> list[dict]:
-    """People grouped by surname (case and accents folded), groups in folded order, nameless people last."""
-    by_slug: dict[str, dict] = {}
+    """People grouped by surname (case and, where they fold cleanly, accents folded), groups in folded order, nameless
+    people last. Each group's anchor is unique, also for names that have no ASCII slug."""
+    anchors = surname_anchors(visible)
+    by_key: dict[str | None, dict] = {}
     for entry in index:  # `index` is sorted by name then id
         surname = (visible.people[entry["id"]].surname or "").strip()
-        slug = slugify(surname) or "none"
-        group = by_slug.setdefault(slug, {"slug": slug, "heading": surname or "No surname recorded", "people": []})
+        key = surname_key(surname) if surname else None
+        slug = anchors[key] if key is not None else "none"
+        group = by_key.setdefault(key, {"slug": slug, "heading": surname or "No surname recorded", "people": []})
         group["people"].append(entry)
-    for group in by_slug.values():
-        if group["slug"] != "none":
+    for key, group in by_key.items():
+        if key is not None:
             first = min(group["people"], key=lambda e: e["id"])
             group["heading"] = (visible.people[first["id"]].surname or "").strip()
-    ordered = sorted(by_slug.values(), key=lambda g: (g["slug"] == "none", g["slug"]))
-    return ordered
+    return [by_key[key] for key in sorted(by_key, key=lambda k: (k is None, k or ""))]
 
 
 def build_site(
@@ -391,6 +451,7 @@ def build_site(
     timeline = build_timeline(visible, relations, living)
     payloads = {pid: person_payload(visible, pid, relations, timeline) for pid in sorted(visible.people)}
     images = _portraits(visible, out_dir, media_dir)
+    _copyimages_in(visible, site_text(tree.site, "intro"), out_dir, media_dir)
     for pid, payload in payloads.items():
         payload["image"] = images.get(pid)
     index = sorted(
@@ -409,6 +470,7 @@ def build_site(
         written += 1
 
     gallery = gallery_config(tree.site)
+    shared_names = namesakes(tree.people) if gallery else {}
     env = _env()
     env.globals["gallery"] = gallery
     env.globals["noindex"] = noindex_on(tree.site)
@@ -483,7 +545,7 @@ def build_site(
         focused = compute_layout(focus_tree(visible, relations, pid))
         focused["focus"] = pid
         focused["hidden"] = hidden_counts(relations, focus_people(visible, relations, pid))
-        put(f"focus/{pid}.json", dumps(focused))
+        put(f"focus/{pid}.json", dumps_compact(focused))
     for pid, payload in payloads.items():
         put(f"data/people/{pid}.json", dumps(payload))
         outline = descendant_outline(visible, relations, pid)
@@ -498,7 +560,8 @@ def build_site(
                     if pid in tree.people
                     else []
                 ),
-                gallery_person=_gallery_person(tree, pid, payload["name"], gallery, bool(payload["image"])),
+                bio_html=render_markdown(visible.people[pid].body if pid in visible.people else "", root="../../"),
+                gallery_person=_gallery_person(tree, pid, payload["name"], gallery, bool(payload["image"]), shared=shared_names),
                 v=versions, home=home, root="../../"
             ),
         )

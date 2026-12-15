@@ -72,3 +72,35 @@ test('fit shows every point, centres them, and a single point is a city-level zo
 test('the scheme of a tile template is not case sensitive, as in the build check', () => {
   assert.ok(m.validTemplate('HTTPS://t.example/{z}/{x}/{y}.png'));
 });
+
+test('zoomSteps adds small wheel and pinch movements up before taking a whole zoom step', () => {
+  let r = m.zoomSteps(0, 30, 100);
+  assert.deepStrictEqual(r, { steps: 0, acc: 30 });
+  r = m.zoomSteps(r.acc, 30, 100);
+  r = m.zoomSteps(r.acc, 30, 100);
+  assert.deepStrictEqual(r, { steps: 0, acc: 90 });
+  r = m.zoomSteps(r.acc, 30, 100);
+  assert.strictEqual(r.steps, 1);
+  near(r.acc, 20);
+  assert.deepStrictEqual(m.zoomSteps(0, -250, 100), { steps: -2, acc: -50 });
+  // turning round starts over instead of first paying back what was gathered the other way
+  assert.deepStrictEqual(m.zoomSteps(90, -30, 100), { steps: 0, acc: -30 });
+});
+
+test('wheelZoom turns a wheel event into at most one zoom step, whatever size of notch the mouse sends', () => {
+  for (const notch of [53, 100, 120, 400]) {
+    assert.deepStrictEqual(m.wheelZoom(0, -notch, 0), { steps: 1, acc: 0 }, `${notch}px`);
+    assert.deepStrictEqual(m.wheelZoom(0, notch, 0), { steps: -1, acc: 0 }, `${notch}px`);
+  }
+  assert.deepStrictEqual(m.wheelZoom(0, 3, 1), { steps: -1, acc: 0 }); // three lines
+  // eight 120px notches are eight levels, none of them two
+  let r = { steps: 0, acc: 0 }, total = 0;
+  for (let i = 0; i < 8; i++) { r = m.wheelZoom(r.acc, -120, 0); assert.strictEqual(r.steps, 1); total += r.steps; }
+  assert.strictEqual(total, 8);
+  // a trackpad sends many small movements, which add up to one step
+  r = { steps: 0, acc: 0 }; total = 0;
+  for (let i = 0; i < 10; i++) { r = m.wheelZoom(r.acc, -4, 0); total += r.steps; }
+  assert.strictEqual(total, 0);
+  for (let i = 0; i < 4; i++) { r = m.wheelZoom(r.acc, -4, 0); total += r.steps; }
+  assert.strictEqual(total, 1);
+});

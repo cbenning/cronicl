@@ -9,6 +9,7 @@ import difflib
 import re
 
 from .dates import is_unknown, parse_between, parse_date, parse_span, plain_form, runs_backwards
+from .family import BEGIN, END
 from .issues import Issue
 from .textvalues import is_extension, normal_type, parse_bool
 from .validate import suggest
@@ -133,6 +134,35 @@ def _events(entries, owner: str, source: str, out: list[Issue], *, couple: bool)
                     out.append(Issue("W-EVENT-ONCE", f"{owner}more than one {kind}: a person has one", source, line))
 
 
+def _certain(value) -> str | None:
+    """A date's plain form when it is exact (no ABT, BEF, AFT, BET or ~), else None: only certain contradictions are reported."""
+    parsed = parse_date(value) if isinstance(value, str) else None
+    return plain_form(value) if parsed is not None and parsed.qualifier is None and not parsed.approx else None
+
+
+def _ending_first(entries, owner: str, source: str, out: list[Issue]) -> None:
+    """An ending event dated before every beginning event: events are read in date order, so it would silently read as
+    "ended, then began" (most likely a mistyped year). Undated or vague dates cannot be compared, so they say nothing."""
+    if not isinstance(entries, Sequence):
+        return
+    events = [(n, e, normal_type(e.get("type"))) for n, e in enumerate(entries, 1) if isinstance(e, Mapping)]
+    starts = [_certain(e.get("date")) for _, e, kind in events if kind in BEGIN]
+    if not starts or None in starts:
+        return
+    for number, entry, kind in events:
+        date = entry.get("date")
+        if kind in END and all(runs_backwards(start, _certain(date)) for start in starts):
+            out.append(
+                Issue(
+                    "W-END-BEFORE-START",
+                    f"{owner}events[{number}] {kind} ({date}) is dated before the couple's {' or '.join(sorted({k for _, _, k in events if k in BEGIN}))}, "
+                    "so it is read as coming first; check the dates",
+                    source,
+                    entry.lines.get("date", entries.lines[number - 1]),
+                )
+            )
+
+
 def family_person_issues(person) -> list[Issue]:
     """Everything the file-level rules say about one person's record and about the couple records filed under them."""
     out: list[Issue] = []
@@ -184,4 +214,5 @@ def family_person_issues(person) -> list[Issue]:
             _keys(record, COUPLE_KNOWN, "", owner, couple_source, out)
             _shape(record, ("note",), "", owner, couple_source, out)
             _events(record.get("events"), owner, couple_source, out, couple=True)
+            _ending_first(record.get("events"), owner, couple_source, out)
     return out

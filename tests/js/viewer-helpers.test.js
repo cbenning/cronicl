@@ -272,3 +272,86 @@ test('relationNote shows a relative\'s own note before the half-sibling wording'
   assert.strictEqual(v.relationNote({ type: 'half', via: [{ name: 'A' }] }), 'half-sibling via A');
   assert.strictEqual(v.relationNote({}), '');
 });
+
+test('parseRoute survives a malformed escape instead of throwing', () => {
+  assert.deepStrictEqual(v.parseRoute('#%E0%A4%A', 'tree'), { view: 'tree', id: '%E0%A4%A' });
+  assert.deepStrictEqual(v.parseRoute('#%', 'timeline'), { view: 'timeline', id: '%' });
+  assert.deepStrictEqual(v.parseRoute('#focus/%zz', 'tree'), { view: 'focus', id: '%zz' });
+  assert.deepStrictEqual(v.parseRoute('#a%20b', 'tree'), { view: 'tree', id: 'a b' });
+});
+
+test('a focus address without a person is the whole tree', () => {
+  assert.deepStrictEqual(v.parseRoute('#focus', 'tree'), { view: 'tree', id: null });
+  assert.deepStrictEqual(v.parseRoute('#focus/', 'tree'), { view: 'tree', id: null });
+  assert.deepStrictEqual(v.parseRoute('#/focus', 'timeline'), { view: 'tree', id: null });
+});
+
+test('hasOwn ignores what every object inherits', () => {
+  assert.strictEqual(v.hasOwn({ a: 1 }, 'a'), true);
+  assert.strictEqual(v.hasOwn({ a: 1 }, 'constructor'), false);
+  assert.strictEqual(v.hasOwn({ a: 1 }, '__proto__'), false);
+  assert.strictEqual(v.hasOwn(null, 'a'), false);
+});
+
+test('searchPeople uses the given matcher and caps the list', () => {
+  const site = require('../../src/cronicl/site/viewer/site.js');
+  const index = [
+    { id: 'kohler-esperanza', name: 'Esperanza Louisa Köhler' },
+    { id: 'dunn-hilda', name: 'Hilda Rosalind Dunn' },
+    { id: 'dunn-bob', name: 'Bob Dunn' },
+  ];
+  const ids = (q, limit) => v.searchPeople(index, q, site.matches, limit).map((p) => p.id);
+  assert.deepStrictEqual(ids('kohler'), ['kohler-esperanza']);
+  assert.deepStrictEqual(ids('dunn hilda'), ['dunn-hilda']);
+  assert.deepStrictEqual(ids('DUNN'), ['dunn-hilda', 'dunn-bob']);
+  assert.deepStrictEqual(ids('dunn', 1), ['dunn-hilda']);
+  assert.deepStrictEqual(ids('   '), []);
+  assert.deepStrictEqual(v.searchPeople(null, 'x', site.matches), []);
+  // without site.js on the page: plain case-insensitive words
+  assert.deepStrictEqual(v.searchPeople(index, 'hilda DUNN').map((p) => p.id), ['dunn-hilda']);
+});
+
+test('resolveRef reads a bio link the way the person page would', () => {
+  const base = 'https://example.org/fam/p/smith-bob/';
+  assert.strictEqual(v.resolveRef('../jones-jane/', base), 'https://example.org/fam/p/jones-jane/');
+  assert.strictEqual(v.resolveRef('../../media/a.jpg', base), 'https://example.org/fam/media/a.jpg');
+  assert.strictEqual(v.resolveRef('#fn1', base), 'https://example.org/fam/p/smith-bob/#fn1');
+  assert.strictEqual(v.resolveRef('https://other.example/x', base), 'https://other.example/x');
+  assert.strictEqual(v.resolveRef('mailto:a@b.c', base), 'mailto:a@b.c');
+  assert.strictEqual(v.resolveRef('', base), '');
+  assert.strictEqual(v.resolveRef(null, base), null);
+});
+
+test('arrowPan moves the view opposite to the arrow, so the tree scrolls the way it points', () => {
+  assert.deepStrictEqual(v.arrowPan('ArrowLeft', 80), { dx: 80, dy: 0 });
+  assert.deepStrictEqual(v.arrowPan('ArrowRight', 80), { dx: -80, dy: 0 });
+  assert.deepStrictEqual(v.arrowPan('ArrowUp', 80), { dx: 0, dy: 80 });
+  assert.deepStrictEqual(v.arrowPan('ArrowDown', 80), { dx: 0, dy: -80 });
+  assert.strictEqual(v.arrowPan('Enter', 80), null);
+});
+
+test('stepActive walks the search results and wraps, starting from none', () => {
+  assert.strictEqual(v.stepActive(-1, 1, 3), 0);
+  assert.strictEqual(v.stepActive(-1, -1, 3), 2);
+  assert.strictEqual(v.stepActive(2, 1, 3), 0);
+  assert.strictEqual(v.stepActive(0, -1, 3), 2);
+  assert.strictEqual(v.stepActive(1, 1, 0), -1);
+});
+
+test('nodeLabel says who a tree node is, for a screen reader', () => {
+  assert.strictEqual(v.nodeLabel({ name: 'Bob Smith', years: '1950–2010' }, null), 'Bob Smith (1950–2010)');
+  assert.strictEqual(v.nodeLabel({ name: 'Bob Smith', years: '' }, { d: -2, partner: false }), 'Bob Smith · 2 generations above');
+  assert.strictEqual(v.nodeLabel({ name: 'Ann', years: '' }, { d: 1, partner: true }), 'Ann · 1 generation below (partner)');
+});
+
+test('ownsKeys: page-wide keys only when nothing else has focus or focus is inside the view', () => {
+  const view = { contains: (el) => el === inside };
+  const inside = { tagName: 'SVG' }, panel = { tagName: 'A' };
+  const doc = { body: { tagName: 'BODY' }, documentElement: { tagName: 'HTML' } };
+  assert.strictEqual(v.ownsKeys(doc, view, doc), true);
+  assert.strictEqual(v.ownsKeys(doc.body, view, doc), true);
+  assert.strictEqual(v.ownsKeys(doc.documentElement, view, doc), true);
+  assert.strictEqual(v.ownsKeys(null, view, doc), true);
+  assert.strictEqual(v.ownsKeys(inside, view, doc), true);
+  assert.strictEqual(v.ownsKeys(panel, view, doc), false);
+});

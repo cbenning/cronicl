@@ -76,9 +76,12 @@
 
   function none() { return { label: null, up: null, down: null, by: null }; }
 
+  // Ids come from addresses and storage, so "constructor" must not find Object.prototype.constructor.
+  function has(people, id) { return !!people && Object.prototype.hasOwnProperty.call(people, id); }
+
   // How b is related to a, told from a's side. `people` is the `people` object of kin.json.
   function kinship(people, a, b) {
-    if (!people[a] || !people[b]) return none();
+    if (!has(people, a) || !has(people, b)) return none();
     if (a === b) return { label: 'self', up: 0, down: 0, by: 'self' };
     var direct = blood(people, a, b);
     if (direct) {
@@ -114,7 +117,7 @@
 
   // The relate page's answer about two chosen people.
   function sentence(people, a, b) {
-    if (!people[a] || !people[b]) return '';
+    if (!has(people, a) || !has(people, b)) return '';
     if (a === b) return 'That is the same person.';
     var nameA = people[a].name || a, nameB = people[b].name || b;
     var result = kinship(people, a, b);
