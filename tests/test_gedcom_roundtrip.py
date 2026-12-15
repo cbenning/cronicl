@@ -85,10 +85,12 @@ def test_a_family_with_two_husbands_keeps_both_as_the_couple(tmp_path):
 
 def test_two_husbands_and_a_wife_is_still_one_couple(tmp_path):
     ged = HEAD + "0 @I1@ INDI\n1 NAME A /X/\n0 @I2@ INDI\n1 NAME B /Y/\n0 @I3@ INDI\n1 NAME C /Z/\n" \
-        "0 @F1@ FAM\n1 HUSB @I1@\n1 HUSB @I2@\n1 WIFE @I3@\n1 MARR\n2 DATE 2010\n0 TRLR\n"
-    tree = trip(tmp_path, ged, trips=1)[0]
-    assert len(partnerships(tree)) == 1
-    assert sum(1 for p in tree.people.values() if p.partnerships) == 1
+        "0 @F1@ FAM\n1 HUSB @I1@\n1 HUSB @I2@\n1 WIFE @I3@\n1 MARR\n2 DATE 2010\n0 @I4@ INDI\n1 NAME D /W/\n1 FAMC @F1@\n0 TRLR\n"
+    for tree in trip(tmp_path, ged, trips=2):
+        # the first husband and the wife are the couple, married in 2010; the second husband is nobody's partner or parent
+        assert [(owner, p.with_id, p.type, p.start) for owner, person in tree.people.items() for p in person.partnerships] == [("x-a", "z-c", "marriage", "2010")]
+        assert tree.people["w-d"].parents == ["x-a", "z-c"]
+        assert not tree.people["y-b"].partnerships
 
 
 def test_a_family_even_of_type_marriage_does_not_displace_the_real_marr(tmp_path):

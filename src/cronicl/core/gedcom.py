@@ -342,24 +342,24 @@ def _map_typed(node: Node, extra: list[Node], mapper, *args):
 
 
 # Family events that begin or end a partnership, in the order a FAM's events are read: the first beginning and the
-# first ending become the partnership; `EVEN` lines name theirs by their TYPE (as export writes them).
+# first ending become the partnership. GEDCOM has a tag for some (MARR, DIV ...); the others are an `EVEN` that names
+# them by its TYPE, as export writes them.
+_FAM_EVEN_ONLY = ("civil-union", "partnership", "separation", "end")
 _FAM_BEGIN = {"MARR": "marriage", "civil-union": "civil-union", "partnership": "partnership"}
 _FAM_END = {"DIV": "divorce", "ANUL": "annulment", "separation": "separation", "end": None}
 _FAM_ORDER = (*_FAM_BEGIN, *_FAM_END, "ENGA")
-_FAM_TYPED = {"marriage": "MARR", "engagement": "ENGA", "divorce": "DIV", "annulment": "ANUL", **{k: k for k in _FAM_ORDER if k.islower()}}
+_FAM_TYPED = {"marriage": "MARR", "engagement": "ENGA", "divorce": "DIV", "annulment": "ANUL", **{k: k for k in _FAM_EVEN_ONLY}}
 
 
 def _fam_partnerships(rel: dict, other: str) -> list[Partnership]:
     out: list[Partnership] = []
-    ending_is_the_engagements = "enga" in rel and "begin" not in rel and "end" in rel  # a broken engagement
     if "enga" in rel:
         engaged = rel["enga"]
-        entry = Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"), cite=list(engaged.extra.get("cite", [])))
-        if ending_is_the_engagements:
-            entry.end_reason, entry.end = rel["end"]
-        out.append(entry)
-    if ending_is_the_engagements:
-        return out
+        engagement = Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"), cite=list(engaged.extra.get("cite", [])))
+        if "begin" not in rel and "end" in rel:  # a broken engagement: the ending is the engagement's, and nothing followed it
+            engagement.end_reason, engagement.end = rel["end"]
+            return [engagement]
+        out.append(engagement)
     if "begin" in rel or "end" in rel:
         kind, start = rel.get("begin", (None, None))
         reason, end = rel.get("end", (None, None))
@@ -661,7 +661,7 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
             # a real MARR, DIV ... comes before an EVEN of the same type; and an EVEN named after one of those tags
             # asserts it only the way the tag would (Y, a DATE or a PLAC), not by its TYPE alone
             for found in sorted(rel_nodes.get(tag, []), key=lambda n: n.tag == "EVEN"):
-                if len(partners) >= 2 and (_asserts_event(found) or (found.tag == "EVEN" and tag.islower())):
+                if len(partners) >= 2 and (_asserts_event(found) or tag in _FAM_EVEN_ONLY):
                     asserting.append(found)
                 else:
                     extra.append(found)
