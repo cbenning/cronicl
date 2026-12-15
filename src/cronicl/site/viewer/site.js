@@ -26,7 +26,7 @@
     var saved = null;
     try { saved = storage ? storage.getItem(ME_KEY) : null; } catch (e) { saved = null; }
     if (saved) {
-      if (people[saved]) return { id: saved, mine: true };
+      if (people && Object.prototype.hasOwnProperty.call(people, saved)) return { id: saved, mine: true };
       try { storage.removeItem(ME_KEY); } catch (e) { /* nothing to forget */ }
     }
     return { id: null, mine: false };
@@ -96,8 +96,9 @@
       var who = viewerId(localStore(), people);
       var a = queryValue(location.search, 'a') || who.id;
       var b = queryValue(location.search, 'b');
-      if (a && people[a]) selectA.value = a;
-      if (b && people[b]) selectB.value = b;
+      var own = function (id) { return Object.prototype.hasOwnProperty.call(people, id); };
+      if (a && own(a)) selectA.value = a;
+      if (b && own(b)) selectB.value = b;
       function render() {
         answer.textContent = kin.sentence(people, selectA.value, selectB.value);
         try {

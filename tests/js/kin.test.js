@@ -73,3 +73,9 @@ test('sentence', () => {
   assert.strictEqual(k.sentence(N, 'a', 'a'), 'That is the same person.');
   assert.strictEqual(k.sentence(N, 'a', 'c'), 'No recorded relationship between Amy Smith and Cy.');
 });
+
+test('ids that every object inherits are not people', () => {
+  assert.deepStrictEqual(k.kinship(P, 'constructor', 'me'), { label: null, up: null, down: null, by: null });
+  assert.deepStrictEqual(k.kinship(P, 'me', 'toString'), { label: null, up: null, down: null, by: null });
+  assert.strictEqual(k.sentence(P, 'constructor', 'me'), '');
+});

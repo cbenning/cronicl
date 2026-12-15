@@ -342,3 +342,35 @@ test('a featured photo whose large size will not load falls back to its small si
   img(1).handlers.error();
   assert.strictEqual(img(1).attrs.src, BASE + 't2.jpg');
 });
+
+test('a swipe that ends on the backdrop steps the lightbox and leaves it open; a click on the backdrop closes it', () => {
+  const doc = fakeDoc(true);
+  const section = fakeSection();
+  g.render(section, six(), doc);
+  section._thumbs.children[0].children[0].handlers.click({ preventDefault() {} });
+  const dlg = doc.created.find((e) => e.tag === 'dialog');
+  const img = dlg.find((e) => e.tag === 'img' && e.attrs.class === 'gallery-big');
+  const counter = dlg.find((e) => e.attrs.class === 'gallery-count');
+  dlg.handlers.pointerdown({ clientX: 300, target: img });
+  dlg.handlers.pointerup({ clientX: 100, target: dlg });
+  dlg.handlers.click({ target: dlg });
+  assert.strictEqual(counter.textContent, '2 / 6');
+  assert.notStrictEqual(dlg.closed, true);
+  // a swipe made on the backdrop itself is still a swipe, not a close
+  dlg.handlers.pointerdown({ clientX: 300, target: dlg });
+  dlg.handlers.pointerup({ clientX: 100, target: dlg });
+  dlg.handlers.click({ target: dlg });
+  assert.strictEqual(counter.textContent, '3 / 6');
+  assert.notStrictEqual(dlg.closed, true);
+  dlg.handlers.pointerdown({ clientX: 300, target: dlg });
+  dlg.handlers.pointerup({ clientX: 300, target: dlg });
+  dlg.handlers.click({ target: dlg });
+  assert.strictEqual(dlg.closed, true);
+});
+
+test('thumbnails are lazy before their address is set, so the browser never starts an eager load', () => {
+  const section = fakeSection();
+  g.render(section, six(), fakeDoc());
+  const keys = Object.keys(section._thumbs.children[1].children[0].children[0].attrs);
+  assert.ok(keys.indexOf('loading') !== -1 && keys.indexOf('loading') < keys.indexOf('src'), keys.join(','));
+});

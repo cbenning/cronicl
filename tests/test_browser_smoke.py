@@ -50,6 +50,7 @@ def test_viewer_in_a_real_browser(tmp_path, sample_ged):
     with (data / "family.yml").open("a", encoding="utf-8") as family:
         family.write(
             "\nellsworth-maude:\n  name: {given: Maude Sylvie Marnie, surname: Ellsworth}\n"
+            "  bio: \"Sister of [Bob](../smith-bob/).\"\n"
             "  birth: 1925\n  death: 1990\n  portrait: maude.png\n  parents: [smith-john, brown-mary]\n"
             "  events:\n    - {type: occupation, value: Teacher, date: 1950}\n"
             "\nkid-now:\n  name: {given: Kid, surname: Now}\n  birth: 2000-05-05\n  parents: [smith-bob]\n"

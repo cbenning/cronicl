@@ -22,3 +22,8 @@ test('viewerId is the saved "me" only, forgets an unknown one, survives a broken
   assert.deepStrictEqual(s.viewerId({ getItem() { throw new Error('denied'); } }, people), { id: null, mine: false });
   assert.deepStrictEqual(s.viewerId(store(null), people, 'h'), { id: null, mine: false });
 });
+
+test('viewerId does not take an inherited property for a person', () => {
+  const store = { v: 'constructor', getItem() { return this.v; }, removeItem() { this.v = null; } };
+  assert.deepStrictEqual(s.viewerId(store, { a: {} }), { id: null, mine: false });
+});

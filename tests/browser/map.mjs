@@ -68,6 +68,12 @@ async function main() {
   const outside = requests.filter((u) => { const h = new URL(u).host; return h !== tileHost && h !== siteHost && !u.startsWith('data:'); });
   check('no request goes anywhere but the site and the tile server', outside.length === 0, outside.join(' '));
   check('the page has no script errors', errors.length === 0, errors.join(' | '));
+  const markerContrast = `(() => { const rgb = (css) => { const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillStyle = css; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); }; const lum = (css) => { const m = rgb(css).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; }; const cs = getComputedStyle(document.querySelector('.map-marker')); const a = lum(cs.color), b = lum(cs.backgroundColor); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); })()`;
+  const lightMarker = await ev(markerContrast);
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  const darkMarker = await ev(markerContrast);
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  check('marker numbers have 4.5:1 contrast, light and dark', lightMarker >= 4.5 && darkMarker >= 4.5, lightMarker.toFixed(2) + ' / ' + darkMarker.toFixed(2));
   await ev(`document.getElementById('map-status') && 0`);
   const z0 = zoomOf(s);
   await ev(`document.querySelector('.map-view').focus()`);
@@ -95,6 +101,23 @@ async function main() {
   await settle();
   s = await state();
   check('dragging pans the map', Math.abs(s.pos[0][0] - before[0] - 60) <= 2 && Math.abs(s.pos[0][1] - before[1] - 30) <= 2, JSON.stringify([before, s.pos[0]]));
+
+  // A second finger landing far from the first must not make the map jump to it.
+  const touch = (type, id, x, y) => `document.querySelector('.map-view').dispatchEvent(new PointerEvent('${type}', { pointerId: ${id}, pointerType: 'touch', isPrimary: ${id === 11}, clientX: ${x}, clientY: ${y}, bubbles: true }))`;
+  const beforeTouch = s.pos[0];
+  await ev(`(() => { ${touch('pointerdown', 11, view.x, view.y)}; ${touch('pointerdown', 12, view.x + 200, view.y)}; ${touch('pointermove', 11, view.x + 1, view.y)}; ${touch('pointerup', 12, view.x + 200, view.y)}; ${touch('pointercancel', 11, view.x + 1, view.y)}; })()`);
+  await settle();
+  s = await state();
+  check('two fingers do not make the map jump', Math.abs(s.pos[0][0] - beforeTouch[0]) <= 2 && Math.abs(s.pos[0][1] - beforeTouch[1]) <= 2, JSON.stringify([beforeTouch, s.pos[0]]));
+  const z1 = zoomOf(s);
+  await ev(`(() => { const v = document.querySelector('.map-view'); for (let i = 0; i < 5; i++) v.dispatchEvent(new WheelEvent('wheel', { deltaY: -4, clientX: ${view.x}, clientY: ${view.y}, bubbles: true, cancelable: true })); })()`);
+  await settle();
+  check('a small trackpad movement does not zoom a whole level', zoomOf(await state()) === z1);
+  await ev(`(() => { const v = document.querySelector('.map-view'); for (let i = 0; i < 10; i++) v.dispatchEvent(new WheelEvent('wheel', { deltaY: -12, clientX: ${view.x}, clientY: ${view.y}, bubbles: true, cancelable: true })); })()`);
+  s = await zoomed(z1 + 1);
+  check('a longer trackpad swipe zooms one level', zoomOf(s) === z1 + 1, `${z1} -> ${zoomOf(s)}`);
+  await ev(`document.querySelectorAll('.map-controls button')[2].click()`);
+  s = await zoomed(z0);
 
   await ev(`[...document.querySelectorAll('.map-marker')].find((m) => /London/.test(m.getAttribute('aria-label'))).click()`); await settle();
   s = await state();
