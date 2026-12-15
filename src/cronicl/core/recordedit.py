@@ -390,6 +390,8 @@ def _order_of(trail, path_len: int) -> tuple:
 
 def _insert_into(body: str, root, trail, parent_path, key: str, value, nl: str) -> str:
     mapping = trail[-1][1]
+    if not isinstance(mapping, yaml.MappingNode):
+        raise EditRefused(f"{parent_path[-1]} is not a mapping, so nothing can be added under it")
     order = _order_of(trail, len(parent_path))
     rank = order.index(key) if key in order else len(order)
     prev = None

@@ -14,6 +14,7 @@ from cronicl.core.recordedit import (
     list_replace,
     record_text,
     replace_record,
+    set_value_any,
 )
 from cronicl.core.yamltext import load_text
 
@@ -202,3 +203,13 @@ def test_list_replace_turns_a_plain_item_into_a_mapping():
     text = "ada:\n  events:\n    - birthday\n    - {type: residence}\n"
     new = list_replace(text, ("ada", "events"), 0, {"type": "census", "date": "1851"})
     assert new == "ada:\n  events:\n    - {type: census, date: 1851}\n    - {type: residence}\n"
+
+
+@pytest.mark.parametrize("parent", ["name: Bob", "birth: [x]", "birth: 1900"])
+def test_adding_under_a_value_that_is_not_a_mapping_is_refused(parent):
+    text = f"bob:\n  {parent}\n"
+    key = parent.split(":")[0]
+    with pytest.raises(EditRefused):
+        list_add(text, ("bob", key, "cite"), "src")
+    with pytest.raises(EditRefused):
+        set_value_any(text, ("bob", key, "cite"), ["src"])
