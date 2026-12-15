@@ -77,8 +77,11 @@ class LongTextEditor(_Base):
     def action_save(self) -> None:
         self.dismiss(self.query_one("#area", TextArea).text.strip("\n"))
 
+    def has_typed_text(self) -> bool:
+        return was_typed_in(self.query_one("#area", TextArea).text, self.value)
+
     def action_cancel(self) -> None:
-        confirm_discard(self, was_typed_in(self.query_one("#area", TextArea).text, self.value), None)
+        confirm_discard(self, self.has_typed_text(), None)
 
 
 def was_typed_in(text: str, original: str) -> bool:

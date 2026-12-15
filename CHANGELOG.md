@@ -93,6 +93,8 @@
 - Fix: in the terminal app, the raw record pane (Ctrl+E) refuses text that would move a record under the one before it,
   turn it into a single value, or add a `...` or `---` line, instead of silently removing the person from the family.
   (#60)
+- Fix: in the terminal app, Ctrl+Q asks before it quits while the raw record pane or the bio editor holds text you
+  typed, as Esc already does. (#61)
 
 ## 1.4.1
 
