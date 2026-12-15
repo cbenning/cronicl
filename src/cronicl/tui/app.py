@@ -139,12 +139,22 @@ class CroniclApp(App):
         self.open_help()
 
     async def action_quit(self) -> None:
-        """Quit, but go through the diff first when something is staged."""
+        """Quit, but ask first about text typed into an editor, and go through the diff when something is staged."""
         from .screens.diff import DiffScreen
+        from .screens.modals import Confirm
 
         if any(isinstance(screen, DiffScreen) for screen in self.screen_stack):
             self.notify("Press Y to write the changes, X to discard them or N to keep editing.")
             return  # the diff is already asking what to do with them
+        if any(getattr(screen, "has_typed_text", lambda: False)() for screen in self.screen_stack):
+            if isinstance(self.screen, Confirm):
+                self.notify("Answer the question first.")
+            else:
+                self.push_screen(Confirm("Throw away what you typed and quit?", "Quit"), lambda yes: yes and self._quit())
+            return
+        self._quit()
+
+    def _quit(self) -> None:
         if self.session is not None and self.session.changed:
             self.review_changes(lambda result: self.exit() if result != "back" else None)
         else:

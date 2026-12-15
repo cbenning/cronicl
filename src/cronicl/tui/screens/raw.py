@@ -47,5 +47,8 @@ class RawScreen(ModalScreen[bool]):
                 return
         self.dismiss(True)
 
+    def has_typed_text(self) -> bool:
+        return was_typed_in(self.query_one("#area", TextArea).text, self.original)
+
     def action_cancel(self) -> None:
-        confirm_discard(self, was_typed_in(self.query_one("#area", TextArea).text, self.original), False)
+        confirm_discard(self, self.has_typed_text(), False)
