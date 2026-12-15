@@ -185,3 +185,22 @@ def test_a_bug_while_staging_keeps_the_session_and_what_was_staged(tmp_path, mon
         return app.is_running, app.session.staged == before, "a bug in an edit" in told
 
     assert drive(tmp_path, script, size=(100, 30)) == (True, True, True)
+
+
+def test_raw_text_that_nests_the_last_record_under_the_one_before_is_refused(tmp_path):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "lovelace-ada")
+        before = dict(app.session.staged)
+        await pilot.press("ctrl+e")
+        await pilot.pause()
+        app.screen.query_one("#area", TextArea).text = "  lovelace-ada:\n    sex: male\n"
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        error = str(app.screen.query_one("#raw-error", Label).content)
+        return screen_name(app), app.session.staged == before, "lovelace-ada" in app.session.family.tree.people, error
+
+    name, unchanged, still_there, error = drive(tmp_path, script, size=(100, 30))
+    assert (name, unchanged, still_there) == ("RawScreen", True, True)
+    assert "Cannot save" in error

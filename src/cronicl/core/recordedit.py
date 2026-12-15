@@ -730,8 +730,16 @@ def add_couple_event(text: str, a: str, b: str, event: dict) -> str:
     return list_add(text, (existing, "events"), event)
 
 
+_DOCUMENT_MARK = re.compile(r"^(?:\.\.\.|---)[ \t]*$", re.M)
+
+
+def _top_level_keys(text: str) -> list | None:
+    result = load_text(text)
+    return list(result.data) if not result.error and isinstance(result.data, Mapping) else None
+
+
 def replace_record(text: str, key: str, raw: str) -> str:
-    """Replace a record by `raw`, which must parse as exactly that one record."""
+    """Replace a record by `raw`, which must parse as exactly that one record and leave the rest of the file as it was."""
     result = load_text(raw)
     if result.error or not isinstance(result.data, Mapping) or len(result.data) != 1:
         raise EditRefused(result.error or "the text must be exactly one record")
@@ -741,9 +749,18 @@ def replace_record(text: str, key: str, raw: str) -> str:
     span = record_span(text, key)
     if span is None:
         raise EditRefused(f"there is no record {key!r}")
+    if text[span[0]:span[1]].rstrip() == raw.replace("\r\n", "\n").rstrip():
+        return text
+    if _DOCUMENT_MARK.search(raw):
+        raise EditRefused("a record cannot hold a `...` or `---` line; they start or end a document")
+    if not isinstance(result.data[new_key], Mapping) and result.data[new_key] is not None:
+        raise EditRefused("a record holds fields; this text gives it a single value")
     nl = "\r\n" if "\r\n" in text else "\n"
     block = raw.replace("\r\n", "\n").rstrip("\n").replace("\n", nl) + nl
-    return text[: span[0]] + block + text[span[1]:]
+    new = text[: span[0]] + block + text[span[1]:]
+    if _top_level_keys(new) != _top_level_keys(text):
+        raise EditRefused("that text would change the other records in the file; start the key at the left edge and leave out `...`")
+    return new
 
 
 # ---- locating and renaming ----------------------------------------------------------------------------------------
