@@ -40,7 +40,7 @@ GEORGE, ANNABELLA, ADA = "byron-george", "milbanke-annabella", "lovelace-ada"
 
 
 def changed(old, new):
-    return [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0) if l[:1] in "+-" and l[:3] not in ("+++", "---")]
+    return [line for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0) if line[:1] in "+-" and line[:3] not in ("+++", "---")]
 
 
 def reads(text):

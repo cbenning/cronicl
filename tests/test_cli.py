@@ -2,6 +2,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from cronicl.cli import main
 
 
@@ -129,7 +131,6 @@ def test_build_with_no_privacy_key_does_not_redact(tmp_path, sample_ged, write):
 
 
 def test_serve_sends_no_cache_headers_so_a_rebuilt_viewer_is_never_stale(tmp_path):
-    import functools
     import threading
     import urllib.request
 
@@ -193,8 +194,6 @@ def _site_with_a_living_person(tmp_path, write_family, site_yml):
 def _everything(out: Path) -> str:
     return "".join(p.read_text(encoding="utf-8", errors="ignore") for p in out.rglob("*") if p.is_file() and p.suffix in (".html", ".json"))
 
-
-import pytest  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -423,7 +422,7 @@ def test_export_to_stdout_writes_utf8_bytes_whatever_the_locale(tmp_path, write_
     assert run("export-gedcom", "--dir", tmp_path) == 0
     sys.stdout.flush()
     data = raw.getvalue()
-    assert "Zoë /Ågren/".encode("utf-8") in data and b"\r\n" not in data
+    assert "Zoë /Ågren/".encode() in data and b"\r\n" not in data
 
 
 def test_export_reports_an_unreadable_set_aside_file(tmp_path, write_family, capsys):

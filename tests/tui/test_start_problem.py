@@ -1,7 +1,7 @@
 import contextlib
 import subprocess
 
-from conftest import SITE, drive, folder, screen_name, texts
+from conftest import drive, folder, screen_name, texts
 
 
 def test_an_empty_folder_shows_the_start_screen(tmp_path):

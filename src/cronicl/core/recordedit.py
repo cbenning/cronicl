@@ -528,7 +528,6 @@ def _remove_one(body: str, parent, key_node, value_node, path: tuple, nl: str) -
             return _remove_flow(body, parent, [(None, v) for v in entries], index)
         item = value_node
         start = _line_start(body, item.start_mark.index)
-        dash = body.rfind("-", start, item.start_mark.index)
         end = _node_line_end(body, item)
         return body[:start] + body[end:]
     index = next(i for i, (k, _) in enumerate(entries) if k is key_node)

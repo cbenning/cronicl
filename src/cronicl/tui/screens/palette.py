@@ -11,7 +11,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Label, OptionList
 from textual.widgets.option_list import Option
 
-from ...core.catalog import COUPLE_EVENT_TYPES, EVENT_TYPES, FIELDS, Field, fields_for
+from ...core.catalog import COUPLE_EVENT_TYPES, EVENT_TYPES, FIELDS, fields_for
 from ...core.search import _match, tokenize
 from ..widgets import dialog_room, fit
 

@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from cronicl.checks import check_all as check_tree
 from cronicl.core.check import has_errors

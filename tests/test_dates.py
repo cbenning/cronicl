@@ -1,6 +1,18 @@
 import pytest
 
-from cronicl.core.dates import date_year, format_years, from_gedcom, parse_date
+from cronicl.core.dates import (
+    age_between,
+    date_year,
+    format_date,
+    format_years,
+    from_gedcom,
+    is_unknown,
+    latest_year,
+    parse_date,
+    parse_span,
+    plain_form,
+    year_position,
+)
 
 
 def test_parse_full_partial_and_approximate():
@@ -51,8 +63,6 @@ def test_from_gedcom_keeps_unparsable_text(gedcom):
     assert from_gedcom(gedcom) == (gedcom, False)
 
 
-from cronicl.core.dates import age_between  # noqa: E402
-
 
 def age(born, at):
     return age_between(parse_date(born), parse_date(at))
@@ -81,8 +91,6 @@ def test_age_falls_back_to_the_finest_precision_both_share():
 def test_age_is_none_before_birth():
     assert age("1990", "1980") is None
 
-
-from cronicl.core.dates import format_date
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -113,8 +121,6 @@ def test_format_years_never_prints_an_open_dash(birth, death, expected):
     assert format_years(birth, death) == expected
 
 
-from cronicl.core.dates import year_position
-
 
 def test_year_position():
     assert year_position(1900, None, None) == 1900.5
@@ -122,8 +128,6 @@ def test_year_position():
     assert year_position(1900, 1, None) == 1900.0
     assert year_position(1900, 12, 31) == 1900.997
 
-
-from cronicl.core.dates import format_date, is_unknown, latest_year, parse_span, plain_form  # noqa: E402
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..core.issues import Issue
-from ..core.textvalues import is_extension, parse_bool, parse_int
+from ..core.textvalues import parse_bool, parse_int
 from ..core.validate import _hint, _unknown  # noqa: F401
 from .galleries import gallery_issues
 from .links import valid_contact, valid_edit_url

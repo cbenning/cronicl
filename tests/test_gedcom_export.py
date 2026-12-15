@@ -113,7 +113,7 @@ def test_families_one_per_partnership_with_children_on_the_first(family):
 
 def test_sources_become_records_once_each(family):
     text = export(family)
-    titles = [l for l in text.split("\n") if l.startswith("1 TITL")]
+    titles = [line for line in text.split("\n") if line.startswith("1 TITL")]
     assert sorted(titles) == sorted(["1 TITL Baptism register", "1 TITL Marriage bond", "1 TITL Letters", "1 TITL Babbage notes"])
 
 

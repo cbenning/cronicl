@@ -4,7 +4,6 @@ from datetime import date
 
 from cronicl.cli import main
 from cronicl.site.sources import annotate, number_cites
-from cronicl.site.render import build_site
 
 TODAY = date(2026, 10, 10)
 

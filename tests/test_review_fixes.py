@@ -1,5 +1,4 @@
 """Regression tests for the whole-branch review findings (C1, I1-I8)."""
-import os
 from datetime import date
 
 import pytest

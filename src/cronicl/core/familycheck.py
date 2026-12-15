@@ -6,7 +6,6 @@ exact line.
 from __future__ import annotations
 
 import difflib
-import re
 
 from .dates import is_unknown, parse_between, parse_date, parse_span, plain_form, runs_backwards
 from .family import BEGIN, END
@@ -208,7 +207,7 @@ def family_person_issues(person) -> list[Issue]:
                 ids = [p.strip() for p in parents if isinstance(p, str)]
                 if len(ids) != len(set(ids)):
                     out.append(Issue("W-DUPLICATE-PARENT", f"{owner}the same parent is listed twice in {key}", source, raw.lines.get(key)))
-    for other, record, couple_source, line in getattr(person, "couple_records", []):
+    for other, record, couple_source, _line in getattr(person, "couple_records", []):
         owner = f"{person.id} + {other}: "
         if isinstance(record, Mapping):
             _keys(record, COUPLE_KNOWN, "", owner, couple_source, out)

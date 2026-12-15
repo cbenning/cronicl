@@ -37,7 +37,7 @@ def test_parse_rejects_content_before_level_zero():
 
 
 def test_decode_utf8_bom():
-    data = codecs.BOM_UTF8 + "0 HEAD\n1 CHAR UTF-8\n0 @I1@ INDI\n1 NAME Zoë /Smith/\n".encode("utf-8")
+    data = codecs.BOM_UTF8 + "0 HEAD\n1 CHAR UTF-8\n0 @I1@ INDI\n1 NAME Zoë /Smith/\n".encode()
     assert "Zoë" in decode_gedcom(data)
 
 

@@ -46,7 +46,7 @@ def _normal_url(value) -> str | None:
         return None
     try:
         parts = urlsplit(value)
-        parts.port  # a bad port raises here
+        parts.port  # noqa: B018 - a bad port raises here
     except ValueError:
         return None
     if parts.scheme not in ("http", "https") or not parts.netloc or "@" in parts.netloc:
