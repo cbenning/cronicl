@@ -84,6 +84,9 @@
   search is a proper combobox. Outlines and map markers have enough contrast in both themes. (#43)
 - Fix: terminal app: Ctrl+Q on the review screen no longer opens a second one, a couple-record warning jumps to its
   line, Enter in a place or event type keeps what you typed, and Esc asks before throwing away edited text. (#44)
+- Fix: in the terminal app, adding a key under a value that is not a mapping (a `name` written as plain text, a
+  `birth` written as a list) is refused with a message instead of crashing the app, and an unexpected error in any edit
+  is reported without ending the session or losing what is staged. (#58)
 
 ## 1.4.1
 

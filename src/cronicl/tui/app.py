@@ -117,6 +117,9 @@ class CroniclApp(App):
         except (EditRefused, Unreadable) as exc:
             self.notify(str(exc), severity="error")
             return None
+        except Exception as exc:  # noqa: BLE001 - a bug in an edit must never end the session and lose what is staged
+            self.notify(f"That edit failed ({type(exc).__name__}: {exc}); nothing was changed", severity="error")
+            return None
         return spec["id"]
 
     def create_person(self, source: str, parents: list[str] | None, then) -> None:

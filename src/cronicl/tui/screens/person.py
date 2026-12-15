@@ -334,6 +334,10 @@ class PersonScreen(Screen):
             self.keep_path = None
             self.app.notify(str(exc), severity="error")
             return False
+        except Exception as exc:  # noqa: BLE001 - a bug in an edit must never end the session and lose what is staged
+            self.keep_path = None
+            self.app.notify(f"That edit failed ({type(exc).__name__}: {exc}); nothing was changed", severity="error")
+            return False
         return True
 
     # ---- the field palette -------------------------------------------------------------------------------------------
