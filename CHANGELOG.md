@@ -84,6 +84,8 @@
   search is a proper combobox. Outlines and map markers have enough contrast in both themes. (#43)
 - Fix: terminal app: Ctrl+Q on the review screen no longer opens a second one, a couple-record warning jumps to its
   line, Enter in a place or event type keeps what you typed, and Esc asks before throwing away edited text. (#44)
+- Fix: `cronicl new` on a family file that is not valid UTF-8 now stops with an error naming the file instead of a
+  traceback, and writes nothing. (#45)
 
 ## 1.4.1
 
