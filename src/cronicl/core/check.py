@@ -3,25 +3,18 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from .dates import is_unknown, parse_date, parse_span, plain_form, runs_backwards
+from .dates import parse_date, plain_form, runs_backwards
 from .familycheck import family_person_issues
 from .issues import Issue
 from .generations import generation_conflict
 from .media import ALLOWED, MAX_BYTES, resolve, safe_relative
-from .model import END_REASONS, PARTNERSHIP_TYPES, Person, Tree
+from .model import Person, Tree
 from .relations import all_parents, build_relations
 from .slug import is_valid_id
 
 
 def has_errors(issues: list[Issue]) -> bool:
     return any(i.severity == "error" for i in issues)
-
-
-def _check_date(value: str | None, label: str, person: Person, out: list[Issue]) -> None:
-    if value and not is_unknown(value) and parse_span(value) is None and parse_date(value) is None:
-        out.append(
-            Issue("W-DATE-UNPARSED", f"{person.id}: {label} date {value!r} is not a recognised date", person.location)
-        )
 
 
 def _data_dir(person: Person):
@@ -99,54 +92,16 @@ def _cycle_members(parents: dict[str, list[str]]) -> set[str]:
 
 
 def _check_person(person: Person, issues: list[Issue], linked: frozenset = frozenset()) -> None:
+    """The checks on a person's own fields; their dates, events and couples are checked from the raw record (familycheck)."""
     where = person.location
     if not is_valid_id(person.id):
         issues.append(Issue("E-INVALID-ID", f"person id {person.id!r} is not a valid id", where))
-    from_file = person.source is not None
     if not (person.given or person.surname) and person.id not in linked:  # a nameless partner or parent is a placeholder
         issues.append(Issue("W-NO-NAME", f"{person.id}: person has no name", where))
     if person.sex not in ("M", "F", "U"):
         issues.append(Issue("W-BAD-SEX", f"{person.id}: sex {person.sex!r} is not M, F or U", where))
     if person.portrait:
         _check_portrait(person, issues)
-    if from_file:
-        return  # dates, events and couples of a family.yml person are checked from the raw record (familycheck)
-    if person.birth:
-        _check_date(person.birth.date, "birth", person, issues)
-    if person.death:
-        _check_date(person.death.date, "death", person, issues)
-    for entry in person.events:
-        label = entry.type or "event"
-        if not entry.type:
-            issues.append(Issue("W-EVENT-NO-TYPE", f"{person.id}: an event has no type", where))
-        _check_date(entry.date, label, person, issues)
-        _check_date(entry.start, f"{label} start", person, issues)
-        _check_date(entry.end, f"{label} end", person, issues)
-        begun, ended = parse_date(entry.start), parse_date(entry.end)
-        if begun and ended and (ended.year, ended.month or 0, ended.day or 0) < (begun.year, begun.month or 0, begun.day or 0):
-            issues.append(
-                Issue("W-END-BEFORE-START", f"{person.id}: {label} ends ({entry.end}) before it starts ({entry.start})", where)
-            )
-    for entry in person.partnerships:
-        _check_date(entry.start, "partnership start", person, issues)
-        if entry.end != "unknown":
-            _check_date(entry.end, "partnership end", person, issues)
-        if entry.type and entry.type not in PARTNERSHIP_TYPES:
-            issues.append(
-                Issue(
-                    "W-PARTNERSHIP-TYPE-UNKNOWN",
-                    f"{person.id}: partnership type {entry.type!r} is not one of {', '.join(PARTNERSHIP_TYPES)}",
-                    where,
-                )
-            )
-        if entry.end_reason and entry.end_reason not in END_REASONS:
-            issues.append(
-                Issue(
-                    "W-END-REASON-UNKNOWN",
-                    f"{person.id}: end_reason {entry.end_reason!r} is not one of {', '.join(END_REASONS)}",
-                    where,
-                )
-            )
 
 
 def _year(event) -> int | None:

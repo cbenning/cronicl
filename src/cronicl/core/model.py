@@ -14,14 +14,10 @@ class Event:
         return not (self.date or self.place or self.extra)
 
 
-PARTNERSHIP_TYPES = ("marriage", "civil-union", "partnership", "engagement", "unknown")
-END_REASONS = ("divorce", "annulment", "separation")
-
-
 @dataclass
 class Partnership:
     with_id: str  # "" for an entry that names no partner
-    type: str | None = None  # one of PARTNERSHIP_TYPES; None when the file does not say
+    type: str | None = None  # marriage, civil-union, partnership, engagement or unknown; None when the file does not say
     start: str | None = None
     end: str | None = None  # a date, or the word "unknown"
     end_reason: str | None = None
