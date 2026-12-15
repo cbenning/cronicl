@@ -1,5 +1,90 @@
 # Changelog
 
+## Unreleased
+
+- Change: a site with `privacy.living: placeholder` and no `privacy.id_salt` is now an error (`E-PRIVACY-NO-SALT`) and
+  `build` refuses it, because unsalted placeholder ids can be guessed from names. Add any random `id_salt` (`cronicl
+  init` writes one). (#39)
+- Change: the version is now written only in `src/cronicl/__init__.py`, and the PyPI publish step is pinned to a
+  commit. (#45)
+- Fix: `build --out` could delete the data folder when the data lived in a folder named like one the build generates
+  (`data/`, `tree/`, `people/` ...) directly inside the output folder. It now refuses such an output folder, and
+  refuses to clear `data/`, `tree/` and the like from an output folder a cronicl build did not write. A build marks
+  its own output with a `.cronicl-build` file; output from older versions is still recognised, and unrelated files
+  such as `CNAME` are kept as before. (#23)
+- Fix: `init` no longer overwrites an existing `family.yml`, `family/` folder or `family.schema.json`, for example one
+  written by `import-gedcom` before `init`. (#24)
+- Fix: `edit mark-living`/`mark-deceased` no longer moves a bio line starting with `#` out of the bio, edits the copy
+  the reader uses when a key is written twice, and refuses records that use YAML anchors or aliases. (#25)
+- Fix: `cronicl edit`, `rename`, `new` and `import-gedcom` now check that what they write is readable YAML and replace
+  each file atomically, so a crash can no longer truncate family.yml. A command that writes several files (a rename, an
+  import) replaces them one after another; if one replace fails, the error names the files already written. (#26)
+- Fix: a `family.yml` that holds only `{}` no longer gets records written after the braces, an id with a trailing
+  newline is no longer valid, and `family/` ignores dot-files such as `._people.yml`. (#25)
+- Fix: names and notes containing NEL, C1 control characters or U+FFFE/U+FFFF are now escaped, so a GEDCOM import can
+  no longer add a stray person or leave family.yml unreadable. (#27)
+- Fix: several actions in the terminal app crashed it, losing every change not yet written: saving raw text that would
+  leave the file unreadable, Ctrl+E on a partner with no couple record, a new child or parent that could not be added,
+  Ctrl+N in an empty `family/` folder (the first person now goes into `family/people.yml`), a proposed fix that could
+  not be applied, and `e` with an `$EDITOR` that does not exist. Each now shows a message instead; a refused write
+  during a GEDCOM import does too. (#28)
+- Fix: pressing Enter twice quickly in the "Add a child" or "Add a parent" picker could add the same person twice.
+  (#29)
+- Fix: in the terminal app, the parent and child pickers never offer a loop through an adoptee's birth family and no
+  longer offer an existing child again, and the partner picker skips the person's own parents and children. (#29)
+- Fix: `cronicl check` now finds a person who is their own ancestor through birth parents even when adoptive parents
+  are recorded, and names every person in the loop. (#30)
+- Fix: saving several files in the terminal app is now all or nothing: if one file is read-only nothing is written,
+  and if a write still fails partway the review says which files were saved and stops showing them as pending. (#31)
+- Fix: a file that was only touched (by a sync tool or `git checkout`) no longer blocks saving in the terminal app;
+  only a real change to its content does. Files it creates get the usual permissions instead of 0600. (#31)
+- Fix: `cronicl check` and `build` no longer take minutes on a large family that includes a marriage between
+  relatives, such as an uncle and his niece. (#32)
+- Fix: `cronicl show` no longer crashes for a person who has a child with no other parent recorded and also a couple
+  record. (#33)
+- Fix: warning fixes no longer lose a value by renaming a misspelt key onto one that exists, say when they would
+  remove a death's place, note or cite (the "they are alive" option now says what it removes), and offer to rewrite a
+  GEDCOM-style death date such as `12 MAR 1950`. (#34)
+- Fix: a separation followed by a divorce now ends the same partnership even after an engagement, and a divorce dated
+  before the marriage is reported as `W-END-BEFORE-START`. (#35)
+- Fix: GEDCOM import keeps the first of two records with the same id, and the first HUSB and WIFE of a family, instead
+  of mixing up parents and marriages; a child listed in two families is linked to the first; and it refuses to add to
+  a family.yml that cannot be read. Each of these is reported as a warning or error. (#36)
+- Fix: civil unions, partnerships, separations, your own event types, engagements before a marriage, shared notes, and
+  dual, interpreted or Gregorian-escaped dates now survive a GEDCOM export and import; ISO-8859-1 and Macintosh files
+  are read too. A burial or other event whose date cannot be converted keeps it as text instead of coming back as an
+  unknown tag. (#37)
+- Fix: `import-gedcom`, `export-gedcom` and `serve` report bad files, folders and ports as `error:` lines instead of
+  crashing; huge or deeply nested GEDCOM files no longer stall or crash, and the import preview says when `--apply`
+  would refuse; a file that yields no people is refused. (#38)
+- Fix: the published JSON no longer carries couple notes or other partnership details that no page shows. (#39)
+- Fix: a person who shares a name with someone else in the family no longer finds photos by name in the gallery
+  (`check` warns `W-GALLERY-NAMESAKE`; set `refs.gallery`). Images in bios and the intro load only from `media/`
+  (they now show on the person page, the side panel and the home page, and are copied to the output); any other
+  image shows as its alt text. (#39)
+- Fix: `cronicl search` follows `privacy.cutoff_years`, and placeholder GEDCOM export no longer orders families and
+  children by the real ids of living people. In a full export, the children of a family are now listed in birth
+  order. (#39)
+- Fix: person pages, focused trees and the whole site build no longer grow out of control when cousins marry: each
+  ancestor or descendant is listed in full once, under whoever is the fewest steps away, and as a short "listed
+  elsewhere" note after that, with counts of different people (up to twelve generations); a focused tree reaches at
+  most five generations and about 150 people, showing +N at the edges. (#40)
+- Fix: the People page gives Cyrillic, CJK and other non-Latin surnames their own groups; the Places page lists
+  entries oldest first (undated last) and includes places named by facts such as burials, so they get their map
+  marker; undated facts show their value, place and date (a span reads "1900 to 1950" or "until 1950"). (#41)
+- Fix: edit links URL-encode the file name, a contact address that already has a `?` gets a correct subject, and
+  children are listed in birth order. (#41)
+- Fix: the tree and timeline no longer break on a malformed address, double-clicking a person while zoomed out opens
+  their line, and the selected person is centred beside the side panel; map pinch, map wheel zoom and gallery swipes
+  behave properly (one level a wheel notch on the map). (#42)
+- Fix: tree and timeline search ignore accents and word order like the People page, and links in a person's bio in the
+  side panel work. (#42)
+- Fix: the tree viewer works from the keyboard and with screen readers: Tab reaches each person and brings them into
+  view, Enter selects and moves focus to the panel (closing it puts focus back), arrow keys pan the tree, and the
+  search is a proper combobox. Outlines and map markers have enough contrast in both themes. (#43)
+- Fix: terminal app: Ctrl+Q on the review screen no longer opens a second one, a couple-record warning jumps to its
+  line, Enter in a place or event type keeps what you typed, and Esc asks before throwing away edited text. (#44)
+
 ## 1.4.1
 
 - Fix: in the terminal app, a person with children by more than one partner, or with some children recorded without
