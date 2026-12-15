@@ -1,14 +1,5 @@
 from __future__ import annotations
 
-_EVENT = {
-    "type": "object",
-    "properties": {
-        "date": {"type": "string", "description": "YYYY, YYYY-MM, YYYY-MM-DD, optional leading ~ for approximate"},
-        "place": {"type": "string"},
-    },
-    "additionalProperties": True,
-}
-
 _ID = {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64}
 
 
