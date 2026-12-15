@@ -92,23 +92,6 @@ def test_end_unknown_is_not_a_date_problem(make_tree):
     assert codes(check_tree(tree)) == []
 
 
-def test_end_before_start_warns(make_tree):
-    tree = make_tree(
-        [named("a", partnerships=[Partnership("b", type="marriage", start="1990", end="1980")]), named("b")]
-    )
-    assert codes(check_tree(tree)) == ["W-END-BEFORE-START"]
-
-
-def test_end_before_start_is_found_across_both_files(make_tree):
-    tree = make_tree(
-        [
-            named("a", partnerships=[Partnership("b", type="marriage", start="1990")]),
-            named("b", partnerships=[Partnership("a", end="1980")]),
-        ]
-    )
-    assert codes(check_tree(tree)) == ["W-END-BEFORE-START"]
-
-
 def test_unknown_type_and_reason_warn_but_are_kept(make_tree):
     tree = make_tree(
         [named("a", partnerships=[Partnership("b", type="handfasting", end="1990", end_reason="drifted")]), named("b")]

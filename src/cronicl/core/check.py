@@ -211,19 +211,6 @@ def check_tree(tree: Tree, load_issues: list[Issue] | None = None) -> list[Issue
     for person in tree.people.values():
         _guard(person.id, lambda person=person: person_step(person), issues, person.location)
 
-    def couples_step() -> None:
-        for cid, couple in sorted(relations.couples.items()):
-            for entry in couple.partnerships:
-                if runs_backwards(plain_form(entry.start), plain_form(entry.end)):
-                    issues.append(
-                        Issue(
-                            "W-END-BEFORE-START",
-                            f"{cid}: partnership ends ({entry.end}) before it starts ({entry.start})",
-                            tree.people[couple.partners[0]].location,
-                        )
-                    )
-
-    _guard("couples", couples_step, issues)
     _guard("dates", lambda: _date_sanity(tree, relations, issues), issues)
 
     def cycles_step() -> None:
