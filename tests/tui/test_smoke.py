@@ -1,7 +1,7 @@
 """Every screen renders without an error at a small and a large terminal."""
 import pytest
 
-from conftest import FAMILY, drive, folder, screen_name, texts
+from conftest import FAMILY, drive, folder, screen_name
 
 SIZES = [(80, 24), (120, 40)]
 PROBLEMS = FAMILY + "\nstrange-sam:\n  name: {given: Sam, surname: Strange}\n  sex: M\n  birth: 1950\n"

@@ -11,7 +11,7 @@ MODES = ("hidden", "placeholder", "full")
 
 
 def _anon(prefix: str, old: str, salt: str) -> str:
-    digest = hashlib.sha256(f"{salt}:{old}".encode("utf-8")).hexdigest()[:10]
+    digest = hashlib.sha256(f"{salt}:{old}".encode()).hexdigest()[:10]
     return f"{prefix}-{digest}"
 
 

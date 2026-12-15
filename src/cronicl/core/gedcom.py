@@ -24,7 +24,7 @@ class Node:
     tag: str
     value: str = ""
     xref: str | None = None
-    children: list["Node"] = field(default_factory=list)
+    children: list[Node] = field(default_factory=list)
     pointer: bool = False  # the value names another record (`@N1@`); decided before `@@` is read as a literal `@`
 
 
@@ -179,7 +179,7 @@ class Sources:
         self.used_notes: set[str] = set()
 
     @classmethod
-    def from_nodes(cls, nodes: list[Node]) -> "Sources":
+    def from_nodes(cls, nodes: list[Node]) -> Sources:
         texts: dict[str, str] = {}
         notes: dict[str, str] = {}
         for node in nodes:
@@ -216,13 +216,13 @@ class Sources:
         return None
 
 
-def _note_text(node: Node, sources: "Sources | None") -> str | None:
+def _note_text(node: Node, sources: Sources | None) -> str | None:
     if sources is not None:
         return sources.note(node)
     return None if node.pointer else node.value
 
 
-def _event(node: Node, label: str, owner: str, extra: list[Node], issues: list[Issue], sources: "Sources | None" = None) -> Event:
+def _event(node: Node, label: str, owner: str, extra: list[Node], issues: list[Issue], sources: Sources | None = None) -> Event:
     """Map a BIRT/DEAT/MARR node; unmapped sub-lines are appended to `extra`."""
     date = place = None
     cites: list[str] = []

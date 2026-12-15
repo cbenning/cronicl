@@ -1,11 +1,13 @@
 """Rules found by the scrutiny pass over SPEC.md: each test pins one behaviour the spec states or now states."""
 import datetime
-from pathlib import Path
+import itertools
 
 import pytest
 
 from cronicl.core.check import check_tree
 from cronicl.core.familyedit import plan_mark, plan_rename
+from cronicl.core.gedcom import import_nodes, parse_nodes
+from cronicl.core.gedcom_export import export_gedcom
 from cronicl.core.generations import generation_conflict
 from cronicl.core.living import is_living
 from cronicl.core.store import load_tree
@@ -219,13 +221,6 @@ def test_marrying_a_descendant_is_still_a_layout_conflict(tmp_path):
 
 
 # ================= review pass: fixes =================
-import itertools
-from datetime import date
-
-from cronicl.core.familyedit import plan_mark
-from cronicl.core.gedcom import import_nodes, parse_nodes
-from cronicl.core.gedcom_export import export_gedcom
-from cronicl.core.yamltext import load_text
 
 
 def _marked(tmp_path, record):

@@ -1,4 +1,4 @@
-from conftest import FAMILY, SITE, drive, folder, highlight, option_texts, screen_name, texts
+from conftest import FAMILY, drive, folder, highlight, option_texts, screen_name, texts
 from test_editors import type_text
 
 FAMILY_PLUS = FAMILY + """

@@ -1,5 +1,4 @@
 from cronicl.checktext import check_texts
-from cronicl.core.issues import Issue
 from cronicl.tui.recordview import build
 
 SITE = "title: T\nschema_version: 3\n"

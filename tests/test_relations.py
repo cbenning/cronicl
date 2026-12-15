@@ -1,4 +1,4 @@
-from cronicl.core.model import Event, Partnership
+from cronicl.core.model import Partnership
 from cronicl.core.relations import CouplePartnership, build_relations, couple_id
 
 

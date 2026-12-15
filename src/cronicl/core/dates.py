@@ -221,7 +221,7 @@ def format_date(text: str | None) -> str:
     if parsed is None:
         return raw
     if parsed.qualifier == "BET":
-        first, last = (re.sub(r"^BET\s+", "", raw, flags=re.I)).split(" AND ", 1) if " AND " in raw else re.split(r"\s+and\s+", re.sub(r"^BET\s+", "", raw, flags=re.I), 1, flags=re.I)
+        first, last = (re.sub(r"^BET\s+", "", raw, flags=re.I)).split(" AND ", 1) if " AND " in raw else re.split(r"\s+and\s+", re.sub(r"^BET\s+", "", raw, flags=re.I), maxsplit=1, flags=re.I)
         return f"between {_words(first)} and {_words(last)}"
     body = re.sub(r"^(?:ABT|CAL|EST|BEF|AFT)\s+", "", raw, flags=re.I).lstrip("~")
     prefix = {"ABT": "about ", "BEF": "before ", "AFT": "after "}.get(parsed.qualifier, "about " if parsed.approx else "")

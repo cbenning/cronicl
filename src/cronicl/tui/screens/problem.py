@@ -12,7 +12,6 @@ from textual.screen import Screen
 from textual.widgets import Footer, Label, OptionList
 from textual.widgets.option_list import Option
 
-from .. import bridge
 
 
 def editor_command() -> str:

@@ -435,7 +435,7 @@ def test_person_page_pedigree_and_outline(tmp_path, make_tree):
 def test_ancestors_and_descendants_share_one_look(tmp_path, make_tree):
     chain = ["a", "b", "c", "d", "e", "f", "g"]  # a is the oldest, g the youngest
     build_site(make_tree([p(x, x.upper(), "Z", parents=[chain[i - 1]] if i else []) for i, x in enumerate(chain)]), tmp_path, today=TODAY)
-    for page, who, label in (("g", "ancestors", "Ancestors (6)"), ("a", "descendants", "Descendants (6)")):
+    for page, _who, label in (("g", "ancestors", "Ancestors (6)"), ("a", "descendants", "Descendants (6)")):
         html = (tmp_path / f"p/{page}/index.html").read_text(encoding="utf-8")
         section = html[html.index('class="lineage-section"'):]
         assert f"<summary>{label}</summary>" in section and 'class="lineage"' in section

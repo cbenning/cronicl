@@ -8,7 +8,7 @@ from __future__ import annotations
 import difflib
 
 from .issues import Issue
-from .textvalues import is_extension, parse_bool
+from .textvalues import is_extension
 
 __all__ = ["is_extension", "suggest"]
 

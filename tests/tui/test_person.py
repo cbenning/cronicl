@@ -1,6 +1,6 @@
 import pytest
 
-from conftest import FAMILY, drive, folder, highlight, option_texts, screen_name, texts
+from conftest import FAMILY, drive, folder, highlight, option_texts, screen_name
 
 SIZES = [(80, 24), (120, 40)]
 WITH_PROBLEM = FAMILY + "\nstrange-sam:\n  name: {given: Sam, surname: Strange}\n  sex: M\n  birth: 1950\n"

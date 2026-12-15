@@ -415,8 +415,8 @@ def test_people_without_relatives_sit_in_a_labelled_grid_below_everything_else(m
     assert len(loners) == 3
     assert min(n["y"] for n in loners) >= max(n["y"] + n["h"] for n in others) + 56
     assert [n["id"] for n in sorted(loners, key=lambda n: (n["y"], n["x"]))] == ["loner-a", "loner-b", "loner-c"]
-    labels = [l for l in layout["labels"] if l["kind"] == "loners"]
-    assert [l["text"] for l in labels] == ["Not connected to anyone"]
+    labels = [lab for lab in layout["labels"] if lab["kind"] == "loners"]
+    assert [lab["text"] for lab in labels] == ["Not connected to anyone"]
     assert labels[0]["y"] < min(n["y"] for n in loners)
 
 
@@ -458,15 +458,15 @@ def test_each_island_is_labelled_with_its_commonest_surname(make_tree):
         {"id": "z", "given": "Z", "surname": "Solo"},
     ])
     layout = compute_layout(tree)
-    assert sorted((l["kind"], l["text"]) for l in layout["labels"]) == [
+    assert sorted((lab["kind"], lab["text"]) for lab in layout["labels"]) == [
         ("island", "Abel & Lee families · 2"),  # a tie goes to the alphabetically first surname
         ("island", "Family · 2"),  # nobody in the island has a surname
         ("island", "Smith & Jones families · 3"),
         ("loners", "Not connected to anyone"),
     ]
     by_id = {n["id"]: n for n in layout["nodes"]}
-    smith = next(l for l in layout["labels"] if l["text"].startswith("Smith"))
-    assert next(l for l in layout["labels"] if l["text"].startswith("Abel"))
+    smith = next(lab for lab in layout["labels"] if lab["text"].startswith("Smith"))
+    assert next(lab for lab in layout["labels"] if lab["text"].startswith("Abel"))
     xs = [by_id[i]["x"] for i in "abc"]
     assert min(xs) <= smith["x"] <= max(xs) + 160
 
@@ -479,5 +479,5 @@ def test_a_mixed_island_names_its_three_commonest_surnames(make_tree):
         {"id": "g", "given": "G", "surname": "Zed", "parents": ["a"]},
         {"id": "z", "given": "Z", "surname": "Solo"},
     ])
-    texts = [l["text"] for l in compute_layout(tree)["labels"] if l["kind"] == "island"]
+    texts = [lab["text"] for lab in compute_layout(tree)["labels"] if lab["kind"] == "island"]
     assert texts == ["Dunn, Roe & Kay families · 7"]

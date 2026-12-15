@@ -12,7 +12,6 @@ from ..core.dates import format_years, plain_form
 from ..core.family import family_files
 from ..core.issues import Issue
 from ..core.living import is_living
-from ..core.model import Tree
 from ..core.relations import Relations, build_relations
 from ..core.recordedit import _find_couple, _is_blank_document, _root
 from ..core.search import search_people
@@ -90,7 +89,7 @@ class Family:
     def couple_summary(self, a: str, b: str) -> str:
         """`m. 1815-01-02 Seaham, England; divorced 1830` for the couple, or an empty string."""
         couple = self.relations.couples.get(tuple(sorted((a, b)))) if hasattr(self.relations, "couples") else None
-        for cid, c in self.relations.couples.items():
+        for c in self.relations.couples.values():
             if set(c.partners) == {a, b}:
                 couple = c
         if couple is None:
@@ -109,7 +108,7 @@ class Family:
         return "; ".join(parts)
 
     @classmethod
-    def load(cls, data_dir: Path, today: date | None = None) -> "Family":
+    def load(cls, data_dir: Path, today: date | None = None) -> Family:
         site_text, files = read_disk(data_dir)
         return cls(data_dir, site_text, files, today)
 

@@ -4,7 +4,7 @@ from datetime import date
 from cronicl.core.model import Event, LifeEvent, Partnership
 from cronicl.core.relations import build_relations
 from cronicl.site.render import build_site
-from cronicl.site.timeline import build_timeline
+from cronicl.site.timeline import build_timeline, event_text
 
 TODAY = date(2026, 10, 10)
 
@@ -146,8 +146,6 @@ def test_later_partnerships_get_numbered_ids_and_same_year_end_sorts_before_deat
     ids = [e["id"] for e in build_timeline(tree, build_relations(tree))["events"]]
     assert ids == ["marriage:a+b", "divorce:a+b", "death:a", "marriage:a+b:1"]
 
-
-from cronicl.site.timeline import event_text  # noqa: E402
 
 NAMES = {"a": "Ann", "b": "Bo", "p": "Pat", "q": "Quinn", "s": "Sam", "x": "Xi"}
 

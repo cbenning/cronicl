@@ -33,7 +33,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-xdist>=3.5"]
+dev = ["pytest>=8.0", "pytest-xdist>=3.5", "ruff>=0.15"]
 
 [project.urls]
 Homepage = "https://github.com/cbenning/cronicl"
@@ -54,6 +54,21 @@ packages = ["src/cronicl"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["browser: drives a real headless Chrome (slow; CI runs these in their own job)"]
+
+[tool.ruff]
+target-version = "py311"
+extend-exclude = ["tests/browser"]
+
+[tool.ruff.lint]
+# Correctness rules only (pyflakes, pycodestyle errors, bugbear, pyupgrade);
+# no style rewrite of the code base.
+select = ["E4", "E7", "E9", "F", "B", "UP"]
+# zip() over lists built to the same length; strict= would only add noise.
+ignore = ["B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# The screen-by-screen scripts keep key press and check on one line.
+"tests/tui/test_smoke.py" = ["E702"]
 
 [tool.hatch.build.targets.sdist]
 exclude = ["/assets/screenshots", "/.github"]

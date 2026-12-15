@@ -262,7 +262,6 @@ def read_family(data_dir: Path) -> tuple[list[Person], list[Issue]]:
     if single.exists() and folder.is_dir():
         reader.problem("E-BAD-FAMILY", "both family.yml and a family/ folder exist; keep one of them", "family.yml")
         return [], reader.issues
-    seen_people: set[str] = set()
     if single.exists() and (data_dir / "family.yaml").exists():
         reader.problem("W-IGNORED-FILE", "family.yaml is not read; the family is in family.yml", "family.yaml")
     if folder.is_dir():
@@ -293,7 +292,7 @@ def read_family_texts(files: dict[str, str], data_dir: Path = Path(".")) -> tupl
     return list(reader.people.values()), reader.issues
 
 
-def _read_texts(reader: "_Reader", texts: dict[str, str]) -> None:
+def _read_texts(reader: _Reader, texts: dict[str, str]) -> None:
     seen_people: set[str] = set()
     for source in sorted(texts):
         raw = texts[source]

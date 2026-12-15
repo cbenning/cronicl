@@ -8,13 +8,12 @@ from textual.screen import Screen
 from textual.widgets import Footer, OptionList, Static
 from textual.widgets.option_list import Option
 
-from ...core.catalog import FIELDS
 from ...core.relations import all_children, all_parents
 from ..session import Unreadable
-from ...core.recordedit import EditRefused, add_couple_event, add_couple_record, couple_key, list_add, record_data, record_text, remove, set_value
+from ...core.recordedit import EditRefused, add_couple_event, couple_key, list_add, record_data, record_text, remove, set_value
 from ..recordview import Row, build
 from ..widgets import fit, room
-from .editors import ChoiceEditor, PeoplePicker, TextEditor, ancestors, catalog_key, descendants, editor_for
+from .editors import ChoiceEditor, PeoplePicker, TextEditor, ancestors, editor_for
 from .modals import Confirm, Prompt
 from .palette import VALUE_EVENT_TYPES, PaletteScreen, build_entries
 from .raw import RawScreen

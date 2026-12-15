@@ -8,7 +8,6 @@ from ..core.generations import (  # noqa: F401
     generation_conflict,
 )
 from ..core.model import Tree
-from ..core.relations import build_relations
 
 NODE_W = 160
 NODE_H = 64

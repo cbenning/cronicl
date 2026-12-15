@@ -1,6 +1,4 @@
-import json
 
-import pytest
 
 from cronicl.cli import main
 from cronicl.core.store import load_tree

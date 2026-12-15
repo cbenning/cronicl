@@ -85,8 +85,11 @@ def test_family_puts_each_couple_after_its_second_partner():
 def test_random_records_round_trip(tmp_path, write_family):
     rng = random.Random(7)
     alphabet = list("abc XYZ,:#-[]{}'\"\\é日🌳\t") + ["NO", "1066", ": ", " #"]
+
+    def word():
+        return "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 12))).strip() or "x"
+
     for case in range(60):
-        word = lambda: "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 12))).strip() or "x"
         values = [word() for _ in range(5)]
         spec = {"name": {"given": values[0], "surname": values[1]}, "birth": {"date": "1850", "place": values[2]},
                 "events": [{"type": "job", "value": values[3], "note": values[4]}], "x": {"x-k": values[4]}}
