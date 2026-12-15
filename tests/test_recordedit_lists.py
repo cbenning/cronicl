@@ -180,6 +180,26 @@ def test_replace_record_refuses_a_changed_key_or_broken_yaml():
         replace_record(FAMILY, ANNABELLA, "milbanke-annabella: {}\nextra: {}\n")
 
 
+@pytest.mark.parametrize("record", [ANNABELLA, "last-one"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "  KEY:\n    sex: female\n",  # indented, so it would nest under the record before it
+        "KEY: x\n",  # text, not a record of fields
+        "KEY:\n  sex: female\n...\n",  # a document end would cut off every record after it
+        "KEY:\n  sex: female\n---\nother: {}\n",
+    ],
+)
+def test_replace_record_refuses_text_that_is_no_longer_that_record(record, raw):
+    text = FAMILY + "\nlast-one:\n  sex: male\n"
+    with pytest.raises(EditRefused):
+        replace_record(text, record, raw.replace("KEY", record))
+
+
+def test_replacing_a_record_with_itself_changes_nothing():
+    assert replace_record(FAMILY, ANNABELLA, record_text(FAMILY, ANNABELLA)) == FAMILY
+
+
 def test_replace_record_keeps_the_files_line_endings():
     text = FAMILY.replace("\n", "\r\n")
     new = replace_record(text, ANNABELLA, "milbanke-annabella:\n  sex: female\n")

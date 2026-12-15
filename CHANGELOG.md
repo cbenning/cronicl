@@ -90,6 +90,9 @@
 - Fix: in the terminal app, a name or value containing square brackets (`[/b]`, `[x=`) no longer crashes the app: the
   person header, the "Use ..." and "Added: ..." rows, confirmations, messages and notifications show it as written.
   (#59)
+- Fix: in the terminal app, the raw record pane (Ctrl+E) refuses text that would move a record under the one before it,
+  turn it into a single value, or add a `...` or `---` line, instead of silently removing the person from the family.
+  (#60)
 
 ## 1.4.1
 
