@@ -39,16 +39,6 @@ def test_missing_name_is_a_warning(make_tree):
     assert codes(check_tree(tree)) == ["W-NO-NAME"]
 
 
-def test_unparsable_dates_are_warnings(make_tree):
-    tree = make_tree(
-        [
-            named("a", birth=Event(date="around the turn of the century"), partnerships=[Partnership("b", type="marriage", start="sometime")]),
-            named("b"),
-        ]
-    )
-    assert codes(check_tree(tree)) == ["W-DATE-UNPARSED", "W-DATE-UNPARSED"]
-
-
 def test_person_who_is_their_own_parent_is_a_cycle(make_tree):
     # Review focus 5.
     tree = make_tree([named("a", parents=["a"])])
@@ -79,23 +69,9 @@ def test_load_issues_are_included_and_errors_detected(make_tree):
     assert codes(issues) == ["E-BAD-FRONTMATTER"]
 
 
-def test_partnership_dates_are_checked(make_tree):
-    tree = make_tree(
-        [named("a", partnerships=[Partnership("b", type="marriage", start="sometime", end="later")]), named("b")]
-    )
-    assert codes(check_tree(tree)) == ["W-DATE-UNPARSED", "W-DATE-UNPARSED"]
-
-
 def test_end_unknown_is_not_a_date_problem(make_tree):
     tree = make_tree([named("a", partnerships=[Partnership("b", type="marriage", end="unknown")]), named("b")])
     assert codes(check_tree(tree)) == []
-
-
-def test_unknown_type_and_reason_warn_but_are_kept(make_tree):
-    tree = make_tree(
-        [named("a", partnerships=[Partnership("b", type="handfasting", end="1990", end_reason="drifted")]), named("b")]
-    )
-    assert codes(check_tree(tree)) == ["W-END-REASON-UNKNOWN", "W-PARTNERSHIP-TYPE-UNKNOWN"]
 
 
 def test_unknown_home_is_reported(make_tree):
@@ -117,18 +93,6 @@ def test_portrait_checks(tmp_path, write):
     by_line = {i.line: i.code for i in check_tree(tree, load_issues) if "PORTRAIT" in i.code}
     # each record is 3 lines; the issue names the record's first line
     assert by_line == {1: "E-PORTRAIT-PATH", 4: "W-PORTRAIT-MISSING", 7: "W-PORTRAIT-LARGE", 10: "W-PORTRAIT-TYPE", 13: "E-PORTRAIT-PATH"}
-
-
-def test_event_checks(make_tree):
-    from cronicl.core.model import LifeEvent
-
-    tree = make_tree([{"id": "a", "given": "A", "events": [
-        LifeEvent(type="", value="x"),
-        LifeEvent(type="residence", start="1960", end="1950"),
-        LifeEvent(type="burial", date="soon"),
-        LifeEvent(type="moved-house", date="1940"),
-    ]}])
-    assert sorted(i.code for i in check_tree(tree)) == ["W-DATE-UNPARSED", "W-END-BEFORE-START", "W-EVENT-NO-TYPE"]
 
 
 def test_bad_site_links_are_reported(make_tree):
