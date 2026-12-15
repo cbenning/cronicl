@@ -16,18 +16,18 @@ class InplaceError(Exception):
     pass
 
 
-def _split_bom(text: str) -> tuple[str, str]:
+def split_bom(text: str) -> tuple[str, str]:
     return ("﻿", text[1:]) if text.startswith("﻿") else ("", text)
 
 
-def _root(text: str):
+def mapping_root(text: str):
     node = locate(text)
     if node is None or not isinstance(node, yaml.MappingNode):
         raise InplaceError("the file cannot be read as a mapping of records, so it cannot be edited automatically")
     return node
 
 
-def _id_span(node) -> tuple[int, int]:
+def id_span(node) -> tuple[int, int]:
     """The span of a scalar's text, inside its quotes when it has them. A block scalar (`|`, `>`) is refused: its span
     runs on over the line break, so replacing it would join the next line onto this one."""
     if node.style in ("|", ">"):
@@ -38,13 +38,13 @@ def _id_span(node) -> tuple[int, int]:
 
 def rename(text: str, old: str, new: str) -> tuple[str, int]:
     """Replace the person id `old` by `new` where it is an id: record keys, halves of couple keys, `parents` items."""
-    bom, body = _split_bom(text)
-    root = _root(body)
+    bom, body = split_bom(text)
+    root = mapping_root(body)
     spans: set[tuple[int, int]] = set()  # a set: a `parents` list shared through an alias is visited twice
     token = re.compile(rf"(?<![a-z0-9-]){re.escape(old)}(?![a-z0-9-])")
     for key_node, value_node in root.value:
         key = key_node.value
-        start, end = _id_span(key_node)
+        start, end = id_span(key_node)
         if key == old:
             spans.add((start, end))
         elif "+" in key:
@@ -55,7 +55,7 @@ def rename(text: str, old: str, new: str) -> tuple[str, int]:
                 if inner_key.value in ("parents", "adoptive-parents") and isinstance(inner_value, yaml.SequenceNode):
                     for item in inner_value.value:
                         if isinstance(item, yaml.ScalarNode) and item.value == old:
-                            spans.add(_id_span(item))
+                            spans.add(id_span(item))
     out = body
     for start, end in sorted(spans, reverse=True):
         out = out[:start] + new + out[end:]
@@ -64,7 +64,7 @@ def rename(text: str, old: str, new: str) -> tuple[str, int]:
 
 def _record(body: str, pid: str):
     """The record's (key node, value node). When the id is written twice the last one is used, as the reader does."""
-    root = _root(body)
+    root = mapping_root(body)
     found = None
     for key_node, value_node in root.value:
         if key_node.value == pid:
@@ -115,7 +115,7 @@ def content_end(body: str, node) -> int:
     return content_end(body, node.value[-1])
 
 
-def _last_line_end(body: str, end_index: int, floor: int = 0) -> int:
+def last_line_end(body: str, end_index: int, floor: int = 0) -> int:
     """The index just past the line holding the last real character before `end_index`.
 
     Comment lines just before `end_index` belong to what follows and are stepped back over, but never a line that
@@ -134,17 +134,17 @@ def _last_line_end(body: str, end_index: int, floor: int = 0) -> int:
     return len(body) if nl == -1 else nl + 1
 
 
-def _node_line_end(body: str, node) -> int:
-    """The index just past the node's last line (see `_last_line_end`)."""
-    return _last_line_end(body, node.end_mark.index, content_end(body, node))
+def node_line_end(body: str, node) -> int:
+    """The index just past the node's last line (see `last_line_end`)."""
+    return last_line_end(body, node.end_mark.index, content_end(body, node))
 
 
-def _newline(body: str) -> str:
+def newline_of(body: str) -> str:
     return "\r\n" if "\r\n" in body else "\n"
 
 
 def _insert_line(body: str, at: int, indent: int, line: str) -> str:
-    newline = _newline(body)
+    newline = newline_of(body)
     prefix = ""
     if at > 0 and body[at - 1] != "\n":
         prefix = newline  # the record's last line had no final newline
@@ -172,10 +172,10 @@ def _fill_blank(body: str, node, word: str) -> str:
 
 def set_death_unknown(text: str, pid: str) -> str:
     """Add `death: unknown` to the person's record (after `birth` when there is one); unchanged when they have a death."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     key_node, value_node = _record(body, pid)
     if _blank(value_node):
-        at = _last_line_end(body, key_node.end_mark.index)
+        at = last_line_end(body, key_node.end_mark.index)
         return bom + _insert_line(body, at, 2, "death: unknown")
     children, indent = _children(value_node)
     if children is None:
@@ -189,7 +189,7 @@ def set_death_unknown(text: str, pid: str) -> str:
         return text
     anchor = children.get("birth") or children.get("sex") or children.get("name")
     if anchor is not None:
-        at = _node_line_end(body, anchor)
+        at = node_line_end(body, anchor)
     else:
         first_key = value_node.value[0][0]
         at = body.rfind("\n", 0, first_key.start_mark.index) + 1
@@ -198,10 +198,10 @@ def set_death_unknown(text: str, pid: str) -> str:
 
 def set_living(text: str, pid: str) -> str:
     """Make the person's `living:` line `true`, adding it at the end of the record when it is missing."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     key_node, value_node = _record(body, pid)
     if _blank(value_node):
-        at = _last_line_end(body, key_node.end_mark.index)
+        at = last_line_end(body, key_node.end_mark.index)
         return bom + _insert_line(body, at, 2, "living: true")
     children, indent = _children(value_node)
     if children is None:
@@ -212,7 +212,7 @@ def set_living(text: str, pid: str) -> str:
             raise InplaceError(f"{pid}: `living` is not a single value; edit it by hand")
         if not existing.value:  # blank, in any of its spellings
             return bom + _fill_blank(body, existing, "true")
-        start, end = _id_span(existing)
+        start, end = id_span(existing)
         return text if existing.value == "true" else bom + body[:start] + "true" + body[end:]
-    at = _node_line_end(body, value_node)
+    at = node_line_end(body, value_node)
     return bom + _insert_line(body, at, indent, "living: true")

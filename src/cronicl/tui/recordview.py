@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 
 import yaml
 
-from ..core.inplace import _split_bom
+from ..core.inplace import split_bom
 from ..core.issues import Issue
-from ..core.recordedit import EditRefused, _find_record, _root
+from ..core.recordedit import EditRefused, find_record, mapping_root
 
 
 @dataclass
@@ -54,10 +54,10 @@ def _trailing_comment(lines: list[str], node) -> str | None:
 
 def build(text: str, key: str, issues: list[Issue], name_of) -> RecordView:
     """The rows of record `key` in `text`; `issues` are the issues of the whole file; `name_of(id)` names a person."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     try:
-        root = _root(body)
-        key_node, value_node = _find_record(root, key)
+        root = mapping_root(body)
+        key_node, value_node = find_record(root, key)
     except EditRefused:
         return RecordView(key, [])
     lines = body.split("\n")

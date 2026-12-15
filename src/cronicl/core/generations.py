@@ -80,7 +80,7 @@ def _settle(people, unions, kids, siblings) -> tuple[dict[str, int] | None, set[
     return None, {uid for uid, members in unions.items() if find(members[0]) in stuck}
 
 
-def _generations(people, unions, kids) -> dict[str, int]:
+def assign_generations(people, unions, kids) -> dict[str, int]:
     """Row numbers: spouses share a row, children sit below their parents, and siblings share a row when they can.
 
     A marriage inside the family (an uncle and a niece) cannot also keep every sibling group on one row, so when the
@@ -99,7 +99,7 @@ def _generations(people, unions, kids) -> dict[str, int]:
     )
 
 
-def _couples_and_kids(tree: Tree, relations: Relations | None = None):
+def couples_and_kids(tree: Tree, relations: Relations | None = None):
     relations = relations or build_relations(tree)
     unions = {cid: list(couple.partners) for cid, couple in sorted(relations.couples.items())}
     kids = {cid: list(relations.kids.get(cid, [])) for cid in unions}
@@ -111,9 +111,9 @@ def generation_conflict(tree: Tree, relations: Relations | None = None) -> str |
 
     Pass `relations` when they are already built for `tree`, to save building them again.
     """
-    _, unions, kids = _couples_and_kids(tree, relations)
+    _, unions, kids = couples_and_kids(tree, relations)
     try:
-        _generations(sorted(tree.people), unions, kids)
+        assign_generations(sorted(tree.people), unions, kids)
     except LayoutError as exc:
         return str(exc)
     return None

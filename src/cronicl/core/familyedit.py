@@ -9,7 +9,7 @@ import yaml
 from .edit import EditError
 from .family import family_files
 from .living import counts_as_death
-from .inplace import InplaceError, _id_span, _root, _split_bom, rename, set_death_unknown, set_living
+from .inplace import InplaceError, id_span, mapping_root, split_bom, rename, set_death_unknown, set_living
 from .slug import is_valid_id
 from .store import load_tree
 
@@ -29,14 +29,14 @@ def _rename_home(path: Path, old: str, new: str) -> Change | None:
     if not path.exists():
         return None
     text = _read(path)
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     try:
-        root = _root(body)
+        root = mapping_root(body)
     except InplaceError:
         return None
     for key_node, value_node in root.value:
         if key_node.value == "home" and isinstance(value_node, yaml.ScalarNode) and value_node.value == old:
-            start, end = _id_span(value_node)
+            start, end = id_span(value_node)
             return Change(path, bom + body[:start] + new + body[end:], 1)
     return None
 
