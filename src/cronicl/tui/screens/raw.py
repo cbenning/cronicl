@@ -4,6 +4,8 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.content import Content
+from textual.markup import escape
 from textual.screen import ModalScreen
 from textual.widgets import Label, TextArea
 
@@ -22,7 +24,7 @@ class RawScreen(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         self.original = record_text(self.session.staged[self.source], self.key)
         with Vertical(classes="dialog wide tall"):
-            yield Label(f"{self.key}  ·  {self.source}", classes="dialog-title")
+            yield Label(Content(f"{self.key}  ·  {self.source}"), classes="dialog-title")
             yield TextArea(self.original, id="area", language="yaml")
             yield Label("", id="raw-error")
             yield Label("Ctrl+S saves (the record is checked first) · Esc cancels", classes="hint")
@@ -35,13 +37,13 @@ class RawScreen(ModalScreen[bool]):
         try:
             new = replace_record(self.session.staged[self.source], self.key, text)
         except EditRefused as exc:
-            self.query_one("#raw-error", Label).update(f"[b red]Cannot save:[/] {exc}")
+            self.query_one("#raw-error", Label).update(f"[b red]Cannot save:[/] {escape(str(exc))}")
             return
         if new != self.session.staged[self.source]:
             try:
                 self.session.stage(self.source, new)
             except Unreadable as exc:
-                self.query_one("#raw-error", Label).update(f"[b red]Cannot save:[/] {exc}")
+                self.query_one("#raw-error", Label).update(f"[b red]Cannot save:[/] {escape(str(exc))}")
                 return
         self.dismiss(True)
 
