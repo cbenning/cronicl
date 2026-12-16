@@ -358,3 +358,30 @@ def test_escape_in_the_raw_record_with_changes_asks_first(tmp_path):
         return asked, after, screen_name(app), app.session.changed
 
     assert drive(tmp_path, script, size=(100, 30)) == ("Confirm", "PersonScreen", "PersonScreen", False)
+
+
+def test_escape_then_enter_in_a_long_text_with_changes_keeps_the_text(tmp_path):
+    folder(tmp_path, family=FAMILY_PLUS)
+
+    async def script(pilot, app):
+        from textual.widgets import TextArea
+
+        await open_bio_and_type(pilot, app)
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.press("enter")  # the safe answer: it must not discard
+        await pilot.pause()
+        return screen_name(app), app.screen.query_one("#area", TextArea).text
+
+    name, text = drive(tmp_path, script)
+    assert name == "LongTextEditor" and "One line.!" in text
+
+
+def test_the_free_choice_hint_says_what_enter_does(tmp_path):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        await open_ada(pilot, app, "place: London, England")
+        return texts(app)
+
+    assert "Enter keeps what you typed" in drive(tmp_path, script)

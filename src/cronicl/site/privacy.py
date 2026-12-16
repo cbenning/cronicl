@@ -6,8 +6,8 @@ from datetime import date
 
 from ..core.living import is_living  # noqa: F401  (re-exported)
 from ..core.model import Partnership, Person, Tree
+from .settings import MODES
 
-MODES = ("hidden", "placeholder", "full")
 
 
 def _anon(prefix: str, old: str, salt: str) -> str:

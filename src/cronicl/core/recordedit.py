@@ -13,7 +13,7 @@ import re
 import yaml
 
 from .emit import has_unprintable, quote
-from .inplace import _last_line_end, _newline, _node_line_end, _split_bom, content_end, has_anchor
+from .inplace import last_line_end, newline_of, node_line_end, split_bom, content_end, has_anchor
 from .yamltext import Mapping, Sequence, load_text, locate
 
 LONG = 100  # the longest line the editor writes into a flow mapping
@@ -36,7 +36,7 @@ class EditRefused(Exception):
 _BODY_OF: dict[int, str] = {}  # root node id -> its text, so `_walk` can check for aliases
 
 
-def _root(body: str):
+def mapping_root(body: str):
     node = locate(body)
     if node is None or not isinstance(node, yaml.MappingNode):
         raise EditRefused("the file cannot be read as a mapping of records, so it cannot be edited")
@@ -46,7 +46,7 @@ def _root(body: str):
     return node
 
 
-def _is_blank_document(body: str) -> bool:
+def is_blank_document(body: str) -> bool:
     """True for an empty file or one that holds only comments (what `cronicl init` writes)."""
     result = load_text(body)
     return result.error is None and isinstance(result.data, Mapping) and not result.data
@@ -77,7 +77,7 @@ def _check_plain(node, body: str, seen: set, parent=None) -> None:
             _check_plain(v, body, seen, node)
 
 
-def _find_record(root, key: str, *, body: str | None = None):
+def find_record(root, key: str, *, body: str | None = None):
     """The record's (key node, value node); the last one when the key is written twice, as the reader uses it."""
     wanted = _norm_key(key)
     found = None
@@ -111,7 +111,7 @@ def _step(node, step):
 
 def _walk(root, path):
     """Walk `path`; return the list of (key_node, value_node) per step as far as it exists."""
-    key_node, value_node = _find_record(root, path[0], body=_BODY_OF.get(id(root)))
+    key_node, value_node = find_record(root, path[0], body=_BODY_OF.get(id(root)))
     trail = [(key_node, value_node)]
     for step in path[1:]:
         found = _step(trail[-1][1], step)
@@ -123,10 +123,10 @@ def _walk(root, path):
 
 def record_span(text: str, key: str) -> tuple[int, int] | None:
     """The character span (in `text`) of a whole record: its key line through its last line."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     try:
-        root = _root(body)
-        key_node, value_node = _find_record(root, key)
+        root = mapping_root(body)
+        key_node, value_node = find_record(root, key)
     except EditRefused:
         return None
     start = body.rfind("\n", 0, key_node.start_mark.index) + 1
@@ -136,7 +136,7 @@ def record_span(text: str, key: str) -> tuple[int, int] | None:
 
 def record_data(text: str, key: str) -> dict:
     """The record as plain nested dicts, lists and strings (key order kept), for rewriting and the raw pane."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     result = load_text(body)
     if result.error or not isinstance(result.data, Mapping):
         raise EditRefused("the file cannot be read, so it cannot be edited")
@@ -229,8 +229,8 @@ def _splice(body: str, edits: list[tuple[int, int, str]]) -> str:
 def _entry_line_end(body: str, key_node, value_node) -> int:
     """The index just past the last line of `key: value` (the key's line when the value is blank)."""
     if value_node.end_mark.index > key_node.end_mark.index:
-        return _last_line_end(body, value_node.end_mark.index, max(content_end(body, key_node), content_end(body, value_node)))
-    return _node_line_end(body, key_node)
+        return last_line_end(body, value_node.end_mark.index, max(content_end(body, key_node), content_end(body, value_node)))
+    return node_line_end(body, key_node)
 
 
 def _line_start(body: str, index: int) -> int:
@@ -277,10 +277,10 @@ def set_value(text: str, path: tuple, value: str) -> str:
 
 
 def _set_value(text: str, path: tuple, value: str) -> str:
-    bom, body = _split_bom(text)
-    root = _root(body)
+    bom, body = split_bom(text)
+    root = mapping_root(body)
     trail = _walk(root, path)
-    nl = _newline(body)
+    nl = newline_of(body)
     if len(trail) == len(path):
         node = trail[-1][1]
         if not isinstance(node, yaml.ScalarNode):
@@ -362,7 +362,7 @@ def _fill_blank(body: str, trail, data, nl: str, key: str | None = None) -> str:
         raise EditRefused("that list item is empty")
     if isinstance(data, dict):
         # a blank record or nested mapping: block lines under the key
-        at = _node_line_end(body, key_node)
+        at = node_line_end(body, key_node)
         indent = " " * (key_node.start_mark.column + 2)
         lines = []
         for k, v in data.items():
@@ -390,6 +390,8 @@ def _order_of(trail, path_len: int) -> tuple:
 
 def _insert_into(body: str, root, trail, parent_path, key: str, value, nl: str) -> str:
     mapping = trail[-1][1]
+    if not isinstance(mapping, yaml.MappingNode):
+        raise EditRefused(f"{parent_path[-1]} is not a mapping, so nothing can be added under it")
     order = _order_of(trail, len(parent_path))
     rank = order.index(key) if key in order else len(order)
     prev = None
@@ -402,13 +404,13 @@ def _insert_into(body: str, root, trail, parent_path, key: str, value, nl: str) 
     indent_col = mapping.value[0][0].start_mark.column if mapping.value else trail[-1][0].start_mark.column + 2
     lines = _entry(" " * indent_col, key, value, nl)
     if prev is not None:
-        at = _node_line_end(body, prev[1])
+        at = node_line_end(body, prev[1])
     elif mapping.value and body[_line_start(body, mapping.value[0][0].start_mark.index):mapping.value[0][0].start_mark.index].strip() == "":
         at = _line_start(body, mapping.value[0][0].start_mark.index)
     elif mapping.value:
-        at = _node_line_end(body, mapping.value[0][1])
+        at = node_line_end(body, mapping.value[0][1])
     else:
-        at = _node_line_end(body, trail[-1][0])
+        at = node_line_end(body, trail[-1][0])
     prefix = "" if at == 0 or body[at - 1] == "\n" else nl
     return body[:at] + prefix + nl.join(lines) + nl + body[at:]
 
@@ -436,17 +438,17 @@ class _NeedsRewrite(Exception):
 
 
 def _rewrite(body: str, record: str, data: dict) -> str:
-    root = _root(body)
-    key_node, value_node = _find_record(root, record)
+    root = mapping_root(body)
+    key_node, value_node = find_record(root, record)
     start = _line_start(body, key_node.start_mark.index)
     end = _entry_line_end(body, key_node, value_node)
     key_text = body[key_node.start_mark.index:key_node.end_mark.index]
-    return body[:start] + render_record(key_text, data, _newline(body)) + body[end:]
+    return body[:start] + render_record(key_text, data, newline_of(body)) + body[end:]
 
 
 def rewrite_record(text: str, record: str, data: dict) -> str:
     """Replace one record with the canonical block layout of `data` (the fallback, and what the raw pane uses)."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     return bom + _rewrite(body, record, data)
 
 
@@ -459,18 +461,18 @@ def set_value_any(text: str, path: tuple, value) -> str:
     """`set_value` for values that are not plain text (a nested mapping, a list): adds the key where it belongs."""
     if isinstance(value, str):
         return set_value(text, path, value)
-    bom, body = _split_bom(text)
-    root = _root(body)
+    bom, body = split_bom(text)
+    root = mapping_root(body)
     trail = _walk(root, path[:-1])
     if len(trail) != len(path) - 1:
         raise EditRefused("that part of the record is not there")
     parent = trail[-1][1]
     if isinstance(parent, yaml.ScalarNode) and parent.value == "" and parent.start_mark.index == parent.end_mark.index and trail[-1][0] is not None:
-        return bom + _fill_blank(body, trail, {path[-1]: value}, _newline(body))  # `ghost:` with nothing under it
+        return bom + _fill_blank(body, trail, {path[-1]: value}, newline_of(body))  # `ghost:` with nothing under it
     if _step(parent, path[-1]) is not None:
         raise EditRefused(f"{path[-1]!r} is already there")
     try:
-        return bom + _insert_into(body, root, trail, path[:-1], path[-1], value, _newline(body))
+        return bom + _insert_into(body, root, trail, path[:-1], path[-1], value, newline_of(body))
     except _NeedsRewrite as fallback:
         data = record_data(text, fallback.record)
         _set_plain(data, path[1:], value)
@@ -498,8 +500,8 @@ def _del_plain(data, path: tuple) -> None:
 
 
 def _remove(text: str, path: tuple) -> str:
-    bom, body = _split_bom(text)
-    root = _root(body)
+    bom, body = split_bom(text)
+    root = mapping_root(body)
     trail = _walk(root, path)
     if len(trail) != len(path):
         raise EditRefused("that is not in the record")
@@ -507,7 +509,7 @@ def _remove(text: str, path: tuple) -> str:
         raise EditRefused("a whole record is removed by the caller")
     parent = trail[-2][1]
     key_node, value_node = trail[-1]
-    nl = _newline(body)
+    nl = newline_of(body)
     count = len(parent.value)
     if count == 1 and len(path) > 2:
         return bom + _remove_text(body, root, path[:-1], nl)  # the last part of a nested value: remove the whole value
@@ -528,7 +530,7 @@ def _remove_one(body: str, parent, key_node, value_node, path: tuple, nl: str) -
             return _remove_flow(body, parent, [(None, v) for v in entries], index)
         item = value_node
         start = _line_start(body, item.start_mark.index)
-        end = _node_line_end(body, item)
+        end = node_line_end(body, item)
         return body[:start] + body[end:]
     index = next(i for i, (k, _) in enumerate(entries) if k is key_node)
     if parent.flow_style:
@@ -583,13 +585,13 @@ def list_add(text: str, path: tuple, item) -> str:
 
 
 def _list_add(text: str, path: tuple, item) -> str:
-    bom, body = _split_bom(text)
-    root = _root(body)
+    bom, body = split_bom(text)
+    root = mapping_root(body)
     trail = _walk(root, path)
     if len(trail) < len(path):
         return set_value_any(text, path, [item])
     key_node, node = trail[-1]
-    nl = _newline(body)
+    nl = newline_of(body)
     if isinstance(node, yaml.ScalarNode) and node.value == "":
         return list_add(remove(text, path), path, item)
     if not isinstance(node, yaml.SequenceNode):
@@ -608,7 +610,7 @@ def _list_add(text: str, path: tuple, item) -> str:
     line_start = _line_start(body, first.start_mark.index)
     dash_col = len(body[line_start:first.start_mark.index]) - len(body[line_start:first.start_mark.index].lstrip())
     rendered = _inline(item) if isinstance(item, (dict, list)) else quote(str(item), flow=False)
-    at = _node_line_end(body, node.value[-1])
+    at = node_line_end(body, node.value[-1])
     prefix = "" if at == 0 or body[at - 1] == "\n" else nl
     return bom + body[:at] + prefix + " " * dash_col + "- " + rendered + nl + body[at:]
 
@@ -622,8 +624,8 @@ def list_replace(text: str, path: tuple, index: int, item) -> str:
     """Give list item `index` the value `item` (text, or a dict written as a flow mapping)."""
     if isinstance(item, str):
         return set_value(text, (*path, index), item)
-    bom, body = _split_bom(text)
-    trail = _walk(_root(body), (*path, index))
+    bom, body = split_bom(text)
+    trail = _walk(mapping_root(body), (*path, index))
     if len(trail) != len(path) + 1:
         raise EditRefused("there is no such list item")
     node = trail[-1][1]
@@ -631,7 +633,7 @@ def list_replace(text: str, path: tuple, index: int, item) -> str:
     if isinstance(node, yaml.ScalarNode):
         start, end = _scalar_span(body, node)
     else:
-        end = node.end_mark.index if node.flow_style else start + len(body[start:_node_line_end(body, node)].rstrip("\r\n"))
+        end = node.end_mark.index if node.flow_style else start + len(body[start:node_line_end(body, node)].rstrip("\r\n"))
     new = body[:start] + _inline(item) + body[end:]
     if _line_len(new, start) > LONG + 20:
         data = record_data(text, path[0])
@@ -649,13 +651,13 @@ def couple_key(a: str, b: str) -> str:
     return f"{first} + {second}"
 
 
-def _find_couple(text: str, a: str, b: str):
+def find_couple(text: str, a: str, b: str):
     """The couple's key (normalised, so it finds `'b  +  a'` too) when the file has a record for them, else None."""
-    bom, body = _split_bom(text)
-    if not body.strip() or _is_blank_document(body):
+    bom, body = split_bom(text)
+    if not body.strip() or is_blank_document(body):
         return None
     wanted = couple_key(a, b)
-    for key_node, _ in _root(body).value:
+    for key_node, _ in mapping_root(body).value:
         if _norm_key(key_node.value) == wanted:
             return wanted
     return None
@@ -663,7 +665,7 @@ def _find_couple(text: str, a: str, b: str):
 
 def without_empty_root(text: str) -> str:
     """The text without a `{}` that is the whole document (an empty family), so records can follow its comments."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     root = locate(body)
     if isinstance(root, yaml.MappingNode) and root.flow_style and not root.value:
         start, end = root.start_mark.index, root.end_mark.index
@@ -685,23 +687,23 @@ def _append_block(text: str, block_key: str, data: dict) -> str:
 
 def add_person_record(text: str, key: str, data: dict) -> str:
     """Append a new person record (canonical layout) at the end, after a blank line."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     if _has_key(body, key):
         raise EditRefused(f"{key!r} is already in the file")
     return bom + _append_block(body, key, data)
 
 
 def _has_key(body: str, key: str) -> bool:
-    if not body.strip() or _is_blank_document(body):
+    if not body.strip() or is_blank_document(body):
         return False
-    root = _root(body)
+    root = mapping_root(body)
     return any(_norm_key(k.value) == _norm_key(key) for k, _ in root.value)
 
 
 def add_couple_record(text: str, a: str, b: str, events=(), note: str | None = None) -> str:
     """Add the couple record `a + b` directly after its second partner's record (at the end if that is elsewhere)."""
-    bom, body = _split_bom(text)
-    if _find_couple(body, a, b) is not None:
+    bom, body = split_bom(text)
+    if find_couple(body, a, b) is not None:
         raise EditRefused(f"{couple_key(a, b)} is already in the file")
     data: dict = {}
     if events:
@@ -713,7 +715,7 @@ def add_couple_record(text: str, a: str, b: str, events=(), note: str | None = N
     span = record_span(body, second) if _has_key(body, second) else None
     if span is None:
         return bom + _append_block(body, key, data)
-    nl = _newline(body)
+    nl = newline_of(body)
     block = render_record(key, data, nl)
     end = span[1]
     prefix = "" if end == 0 or body[end - 1] == "\n" else nl
@@ -722,14 +724,22 @@ def add_couple_record(text: str, a: str, b: str, events=(), note: str | None = N
 
 def add_couple_event(text: str, a: str, b: str, event: dict) -> str:
     """Add an event to the couple's record, creating the record when there is none."""
-    existing = _find_couple(text, a, b)
+    existing = find_couple(text, a, b)
     if existing is None:
         return add_couple_record(text, a, b, [event])
     return list_add(text, (existing, "events"), event)
 
 
+_DOCUMENT_MARK = re.compile(r"^(?:\.\.\.|---)[ \t]*$", re.M)
+
+
+def _top_level_keys(text: str) -> list | None:
+    result = load_text(text)
+    return list(result.data) if not result.error and isinstance(result.data, Mapping) else None
+
+
 def replace_record(text: str, key: str, raw: str) -> str:
-    """Replace a record by `raw`, which must parse as exactly that one record."""
+    """Replace a record by `raw`, which must parse as exactly that one record and leave the rest of the file as it was."""
     result = load_text(raw)
     if result.error or not isinstance(result.data, Mapping) or len(result.data) != 1:
         raise EditRefused(result.error or "the text must be exactly one record")
@@ -739,15 +749,24 @@ def replace_record(text: str, key: str, raw: str) -> str:
     span = record_span(text, key)
     if span is None:
         raise EditRefused(f"there is no record {key!r}")
+    if text[span[0]:span[1]].rstrip() == raw.replace("\r\n", "\n").rstrip():
+        return text
+    if _DOCUMENT_MARK.search(raw):
+        raise EditRefused("a record cannot hold a `...` or `---` line; they start or end a document")
+    if not isinstance(result.data[new_key], Mapping) and result.data[new_key] is not None:
+        raise EditRefused("a record holds fields; this text gives it a single value")
     nl = "\r\n" if "\r\n" in text else "\n"
     block = raw.replace("\r\n", "\n").rstrip("\n").replace("\n", nl) + nl
-    return text[: span[0]] + block + text[span[1]:]
+    new = text[: span[0]] + block + text[span[1]:]
+    if _top_level_keys(new) != _top_level_keys(text):
+        raise EditRefused("that text would change the other records in the file; start the key at the left edge and leave out `...`")
+    return new
 
 
 # ---- locating and renaming ----------------------------------------------------------------------------------------
 def paths_at_line(text: str, line: int) -> list[tuple]:
     """Every path whose key (or list item) starts on file line `line` (1-based), outermost first."""
-    bom, body = _split_bom(text)
+    bom, body = split_bom(text)
     found: list[tuple] = []
 
     def visit(node, path):
@@ -765,7 +784,7 @@ def paths_at_line(text: str, line: int) -> list[tuple]:
                 visit(item, here)
 
     try:
-        root = _root(body)
+        root = mapping_root(body)
     except EditRefused:
         return []
     visit(root, ())
@@ -774,8 +793,8 @@ def paths_at_line(text: str, line: int) -> list[tuple]:
 
 def rename_key(text: str, path: tuple, new: str) -> str:
     """Give the key at `path` a new name (a misspelling fixed), in place."""
-    bom, body = _split_bom(text)
-    trail = _walk(_root(body), path)
+    bom, body = split_bom(text)
+    trail = _walk(mapping_root(body), path)
     if len(trail) != len(path) or trail[-1][0] is None:
         raise EditRefused("that key is not in the record")
     key_node = trail[-1][0]

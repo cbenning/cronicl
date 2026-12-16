@@ -92,7 +92,10 @@ def append_text(target: Path, text: str) -> None:
     from .recordedit import without_empty_root
     from .safewrite import write_files
 
-    existing = target.read_bytes().decode("utf-8") if target.exists() else ""
+    try:
+        existing = target.read_bytes().decode("utf-8") if target.exists() else ""
+    except UnicodeDecodeError as exc:
+        raise EditError(f"{target.name} is not valid UTF-8 ({exc.reason} at byte {exc.start}); nothing was written") from None
     existing = without_empty_root(existing)
     newline = "\r\n" if "\r\n" in existing else "\n"
     body = text.replace("\n", newline)

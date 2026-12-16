@@ -7,12 +7,13 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Input, Label, OptionList
 from textual.widgets.option_list import Option
 
 from ...core.catalog import COUPLE_EVENT_TYPES, EVENT_TYPES, FIELDS, fields_for
-from ...core.search import _match, tokenize
+from ...core.search import match_score, tokenize
 from ..widgets import dialog_room, fit
 
 VALUE_EVENT_TYPES = ("occupation", "education", "religion", "nationality")
@@ -67,7 +68,7 @@ def matches(entry: Entry, words: list[str]) -> bool:
     if not words:
         return True
     tokens = tokenize(f"{entry.label} {entry.note}")
-    return all(any(_match(w, t) > 0 for t in tokens) for w in words)
+    return all(any(match_score(w, t) > 0 for t in tokens) for w in words)
 
 
 class PaletteScreen(ModalScreen):
@@ -80,7 +81,7 @@ class PaletteScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog tall"):
-            yield Label(self.heading, classes="dialog-title")
+            yield Label(Content(self.heading), classes="dialog-title")
             yield Input(placeholder="Search fields: nick, resid, parent…", id="query")
             yield OptionList(id="fields")
             yield Label("Enter adds · Esc cancels", classes="hint")

@@ -13,7 +13,7 @@ from ..core.family import family_files
 from ..core.issues import Issue
 from ..core.living import is_living
 from ..core.relations import Relations, build_relations
-from ..core.recordedit import _find_couple, _is_blank_document, _root
+from ..core.recordedit import find_couple, is_blank_document, mapping_root
 from ..core.search import search_people
 from ..core.textvalues import parse_int
 
@@ -81,7 +81,7 @@ class Family:
             for other, _, source, _line in self.tree.people[pid].couple_records:
                 if other in (a, b) and other != pid:
                     text = self.files.get(source, "")
-                    written = _find_couple(text, a, b)
+                    written = find_couple(text, a, b)
                     if written:
                         return written, source
         return None
@@ -175,17 +175,19 @@ class Family:
                 counts[pid] = counts.get(pid, 0) + 1
         return counts
 
-    def rows(self, query: str = "", limit: int = 200) -> list[Row]:
+    def rows(self, query: str = "", limit: int = 200, exclude: frozenset | set = frozenset()) -> list[Row]:
+        """People matching `query` (everyone when empty), at most `limit`, never one of `exclude`: those are left out
+        before the limit applies, so a long exclusion list cannot empty the result."""
         counts = self.counts()
         query = query.strip()
         if not query:
             ordered = sorted(self.tree.people.values(), key=lambda p: ((p.surname or "").casefold(), (p.given or "").casefold(), p.id))
-            return [self._row(p.id, counts) for p in ordered[:limit]]
+            return [self._row(p.id, counts) for p in [p for p in ordered if p.id not in exclude][:limit]]
         try:
-            hits = search_people(self.tree, query, today=self.today, limit=limit)
+            hits = search_people(self.tree, query, today=self.today, limit=limit + len(exclude))
         except ValueError:
             return []
-        return [self._row(h.id, counts) for h in hits]
+        return [self._row(h.id, counts) for h in [h for h in hits if h.id not in exclude][:limit]]
 
     def places(self) -> list[str]:
         """Every place written in the family, the most used first."""
@@ -215,10 +217,10 @@ class Family:
         taken = set(self.tree.people)
         for text in self.files.values():
             body = text.lstrip("\ufeff")
-            if not body.strip() or _is_blank_document(body):
+            if not body.strip() or is_blank_document(body):
                 continue
             try:
-                taken.update(k.value for k, _ in _root(body).value)
+                taken.update(k.value for k, _ in mapping_root(body).value)
             except Exception:  # noqa: BLE001 - an unreadable file adds nothing; staging refuses it anyway
                 pass
         return taken

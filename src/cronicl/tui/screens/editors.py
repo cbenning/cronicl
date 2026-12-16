@@ -7,6 +7,8 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.content import Content
+from textual.markup import escape
 from textual.screen import ModalScreen
 from textual.widgets import Input, Label, OptionList, TextArea
 from textual.widgets.option_list import Option
@@ -52,7 +54,7 @@ class TextEditor(_Base):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Label(self.heading, classes="dialog-title")
+            yield Label(Content(self.heading), classes="dialog-title")
             yield Input(value=self.value, id="value")
             yield Label("Enter saves · empty removes the field · Esc cancels", classes="hint")
 
@@ -65,7 +67,7 @@ class LongTextEditor(_Base):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog wide"):
-            yield Label(self.heading, classes="dialog-title")
+            yield Label(Content(self.heading), classes="dialog-title")
             yield TextArea(self.value, id="area")
             yield Label("Ctrl+S saves · Esc cancels", classes="hint")
 
@@ -75,8 +77,11 @@ class LongTextEditor(_Base):
     def action_save(self) -> None:
         self.dismiss(self.query_one("#area", TextArea).text.strip("\n"))
 
+    def has_typed_text(self) -> bool:
+        return was_typed_in(self.query_one("#area", TextArea).text, self.value)
+
     def action_cancel(self) -> None:
-        confirm_discard(self, was_typed_in(self.query_one("#area", TextArea).text, self.value), None)
+        confirm_discard(self, self.has_typed_text(), None)
 
 
 def was_typed_in(text: str, original: str) -> bool:
@@ -97,7 +102,7 @@ def confirm_discard(screen: ModalScreen, changed: bool, result) -> None:
         if yes:
             screen.dismiss(result)
 
-    screen.app.push_screen(Confirm("Throw away what you typed?", "Discard"), answered)
+    screen.app.push_screen(Confirm("Throw away what you typed?", "Discard", enter_confirms=False), answered)
 
 
 DATE_EXAMPLES = (
@@ -114,7 +119,7 @@ class DateEditor(_Base):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
-            yield Label(self.heading, classes="dialog-title")
+            yield Label(Content(self.heading), classes="dialog-title")
             yield Input(value=self.value, placeholder="1850-03-15", id="value")
             yield Label("", id="reading")
             yield Label(DATE_EXAMPLES, id="examples", classes="hint")
@@ -129,7 +134,7 @@ class DateEditor(_Base):
         if not text:
             reading.update("[dim]empty: the field is removed[/dim]")
         elif parse_date(text) is not None or parse_span(text) is not None or is_unknown(text):
-            reading.update(f"[green]{format_date(text)}[/green]")
+            reading.update(f"[green]{escape(format_date(text))}[/green]")
         else:
             reading.update("[red]not a date I can read[/red] [dim](it is still saved, as text)[/dim]")
 
@@ -158,11 +163,11 @@ class ChoiceEditor(_Base):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog tall"):
-            yield Label(self.heading, classes="dialog-title")
+            yield Label(Content(self.heading), classes="dialog-title")
             if self.free:
                 yield Input(value="", placeholder="type to search, or type a value of your own", id="typed")
             yield OptionList(id="choices")
-            yield Label("Enter picks · Esc cancels", classes="hint")
+            yield Label("Enter keeps what you typed · ↓ picks a match · Esc cancels" if self.free else "Enter picks · Esc cancels", classes="hint")
 
     def on_mount(self) -> None:
         self._fill("")
@@ -176,10 +181,10 @@ class ChoiceEditor(_Base):
         rows: list[Option] = []
         if self.blank and not typed.strip():
             self._values.append("")
-            rows.append(Option(f"[dim]{self.blank}[/dim]", id="blank"))
+            rows.append(Option(Text(self.blank, style="dim"), id="blank"))
         if self.free and typed.strip():
             self._values.append(typed.strip())
-            rows.append(Option(f'Use "{typed.strip()}"', id="use"))
+            rows.append(Option(Text(f'Use "{typed.strip()}"'), id="use"))
         matches = 0
         for value, note in self.options:
             hay = " ".join(tokenize(f"{value} {note}"))
@@ -257,7 +262,7 @@ class PeoplePicker(_Base):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog tall"):
-            yield Label(self.heading, classes="dialog-title")
+            yield Label(Content(self.heading), classes="dialog-title")
             yield Input(placeholder="Find a person…", id="people-query")
             yield Label("", id="people-added", classes="hint")
             yield OptionList(id="people")
@@ -273,7 +278,7 @@ class PeoplePicker(_Base):
 
         people = self.query_one("#people", OptionList)
         people.clear_options()
-        rows = [r for r in self.family.rows(query, limit=200) if r.id not in self.exclude]
+        rows = self.family.rows(query, limit=200, exclude=self.exclude)
         options = [Option(row_text(r, dialog_room(self.app)), id=r.id) for r in rows]
         if self.allow_new:
             options.append(Option("＋ New person…", id=self.NEW))
@@ -300,7 +305,7 @@ class PeoplePicker(_Base):
             self.dismiss(None)
             return
         added = self.query_one("#people-added", Label)
-        added.update("Added: " + ", ".join(self.family.name_of(p) for p in self.picked))
+        added.update(Content("Added: " + ", ".join(self.family.name_of(p) for p in self.picked)))
         added.display = True
         query = self.query_one("#people-query", Input)
         if query.value:

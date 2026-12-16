@@ -84,6 +84,22 @@
   search is a proper combobox. Outlines and map markers have enough contrast in both themes. (#43)
 - Fix: terminal app: Ctrl+Q on the review screen no longer opens a second one, a couple-record warning jumps to its
   line, Enter in a place or event type keeps what you typed, and Esc asks before throwing away edited text. (#44)
+- Fix: in the terminal app, adding a key under a value that is not a mapping (a `name` written as plain text, a
+  `birth` written as a list) is refused with a message instead of crashing the app, and an unexpected error in any edit
+  is reported without ending the session or losing what is staged. (#58)
+- Fix: in the terminal app, a name or value containing square brackets (`[/b]`, `[x=`) no longer crashes the app: the
+  person header, the "Use ..." and "Added: ..." rows, confirmations, messages and notifications show it as written.
+  (#59)
+- Fix: in the terminal app, the raw record pane (Ctrl+E) refuses text that would move a record under the one before it,
+  turn it into a single value, or add a `...` or `---` line, instead of silently removing the person from the family.
+  (#60)
+- Fix: in the terminal app, Ctrl+Q asks before it quits while the raw record pane or the bio editor holds text you
+  typed, as Esc already does. (#61)
+- Fix: in the terminal app, Enter on the "Throw away what you typed?" question keeps the text instead of discarding it
+  (y discards), the person picker no longer shows only "New person..." when the first 200 people are already excluded,
+  and the free-choice hint says that Enter keeps what you typed. (#62)
+- Fix: `cronicl new` on a family file that is not valid UTF-8 now stops with an error naming the file instead of a
+  traceback, and writes nothing. (#45)
 
 ## 1.4.1
 

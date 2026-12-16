@@ -139,3 +139,68 @@ def test_a_new_parent_that_cannot_be_linked_is_not_left_behind(tmp_path):
         return app.is_running, app.session.staged == before, screen_name(app)
 
     assert drive(tmp_path, script, size=(100, 30)) == (True, True, "PersonScreen")
+
+
+def test_adding_a_second_name_to_a_record_whose_name_is_text_does_not_crash(tmp_path):
+    folder(tmp_path, family=FAMILY + "\nbob:\n  name: Bob\n")  # loads with E-RECORD-SHAPE
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "bob")
+        before = dict(app.session.staged)
+        await pilot.press("a")
+        await pilot.pause()
+        await type_text(pilot, "also")
+        await highlight(pilot, app, "name.also", selector="#fields")
+        await pilot.press("enter")
+        await pilot.pause()
+        await type_text(pilot, "Rob")
+        await pilot.press("enter")
+        await pilot.pause()
+        return app.is_running, app.session.staged == before
+
+    assert drive(tmp_path, script, size=(100, 30)) == (True, True)
+
+
+def test_a_bug_while_staging_keeps_the_session_and_what_was_staged(tmp_path, monkeypatch):
+    folder(tmp_path)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("a bug in an edit")
+
+    async def script(pilot, app):
+        await stage_something(pilot, app)
+        before = dict(app.session.staged)
+        await open_person(pilot, app, "lovelace-ada")
+        monkeypatch.setattr("cronicl.tui.screens.person.list_add", boom)
+        await pilot.press("a")
+        await pilot.pause()
+        await type_text(pilot, "also")
+        await highlight(pilot, app, "name.also", selector="#fields")
+        await pilot.press("enter")
+        await pilot.pause()
+        await type_text(pilot, "Countess")
+        await pilot.press("enter")
+        await pilot.pause()
+        told = " ".join(str(n.message) for n in app._notifications)
+        return app.is_running, app.session.staged == before, "a bug in an edit" in told
+
+    assert drive(tmp_path, script, size=(100, 30)) == (True, True, True)
+
+
+def test_raw_text_that_nests_the_last_record_under_the_one_before_is_refused(tmp_path):
+    folder(tmp_path)
+
+    async def script(pilot, app):
+        await open_person(pilot, app, "lovelace-ada")
+        before = dict(app.session.staged)
+        await pilot.press("ctrl+e")
+        await pilot.pause()
+        app.screen.query_one("#area", TextArea).text = "  lovelace-ada:\n    sex: male\n"
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        error = str(app.screen.query_one("#raw-error", Label).content)
+        return screen_name(app), app.session.staged == before, "lovelace-ada" in app.session.family.tree.people, error
+
+    name, unchanged, still_there, error = drive(tmp_path, script, size=(100, 30))
+    assert (name, unchanged, still_there) == ("RawScreen", True, True)
+    assert "Cannot save" in error
