@@ -214,7 +214,7 @@ def partnerships_from_events(entries, other: str) -> list[Partnership]:
         kind, date = normal_type(entry.get("type")), _text(entry.get("date"))
         if kind in BEGIN:
             partnerships.append(
-                Partnership(with_id=other, distinct=True, type=kind, start=date, place=_text(entry.get("place")), note=_text(entry.get("note")),
+                Partnership(with_id=other, type=kind, start=date, place=_text(entry.get("place")), note=_text(entry.get("note")),
                             cite=_texts(entry.get("cite")))
             )
             separated = None
@@ -224,7 +224,7 @@ def partnerships_from_events(entries, other: str) -> list[Partnership]:
         if separated is not None and kind in ("divorce", "annulment"):
             target = separated  # separated, then divorced: the same partnership, ended for its final reason
         if target is None:
-            target = Partnership(with_id=other, distinct=True)
+            target = Partnership(with_id=other)
             partnerships.append(target)
         target.end = date or "unknown"
         target.end_reason = kind if kind in ("divorce", "annulment", "separation") else None

@@ -97,7 +97,6 @@ def focus_tree(tree: Tree, relations: Relations, pid: str) -> Tree:
             person,
             parents=[p for p in relations.parents.get(person_id, []) if p in keep],
             spouse=spouses,
-            children=[],
             partnerships=[dataclasses.replace(p) for p in person.partnerships if p.with_id in keep],
             path=None,
         )

@@ -52,11 +52,6 @@ def test_longer_cycle(make_tree):
     assert has_errors(issues)
 
 
-def test_down_declared_cycle_is_found(make_tree):
-    tree = make_tree([named("a", children=["b"]), named("b", children=["a"])])
-    assert "E-CYCLE" in codes(check_tree(tree))
-
-
 def test_relation_warnings_are_passed_through(make_tree):
     tree = make_tree([named("a"), named("b"), named("d"), named("c", parents=["a", "b", "d"])])
     assert codes(check_tree(tree)) == ["W-TOO-MANY-PARENTS"]

@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .dates import plain_form
 from .issues import Issue
-from .model import Partnership, Tree
+from .model import Tree
 
 
 @dataclass
 class CouplePartnership:
-    """One merged partnership of a couple, as declared across both partners' files."""
+    """One partnership of a couple, as read from the couple's record."""
 
     type: str = "unknown"
     start: str | None = None
@@ -90,51 +89,6 @@ def couple_id(partners: list[str]) -> str:
     return "+".join(ordered) if len(ordered) > 1 else f"{ordered[0]}+"
 
 
-_VAGUE_TYPES = (None, "unknown")
-_MERGED_FIELDS = ("start", "end", "end_reason", "place", "note")
-
-
-def _same_partnership(group: CouplePartnership, entry: Partnership) -> bool:
-    types_agree = group.type == "unknown" or entry.type in _VAGUE_TYPES or group.type == entry.type
-    return types_agree and _starts_agree(group.start, entry.start)
-
-
-def _starts_agree(a: str | None, b: str | None) -> bool:
-    """Missing agrees with anything; a less precise date agrees with a more precise one that starts with it."""
-    if a is None or b is None:
-        return True
-    a, b = plain_form(a) or a, plain_form(b) or b
-    return a.startswith(b) or b.startswith(a)
-
-
-def _merge(group: CouplePartnership, entry: Partnership, pair: tuple[str, ...], issues: list[Issue]) -> None:
-    if group.type == "unknown" and entry.type not in _VAGUE_TYPES:
-        group.type = entry.type
-    for name in _MERGED_FIELDS:
-        value = getattr(entry, name)
-        if value is None:
-            continue
-        current = getattr(group, name)
-        if name == "start" and current is not None:
-            # _same_partnership already established that the two starts agree: keep the more precise one.
-            if len(plain_form(value) or value) > len(plain_form(current) or current):
-                group.start = value
-            continue
-        if current is None:
-            setattr(group, name, value)
-        elif current != value:
-            issues.append(
-                Issue(
-                    "W-PARTNERSHIP-CONFLICT",
-                    f"{' and '.join(pair)}: differing {name} ({current!r} vs {value!r}); using the first",
-                )
-            )
-
-
-def _start_key(group: CouplePartnership) -> tuple[bool, str]:
-    return (group.start is None, plain_form(group.start) or (group.start or ""))
-
-
 def build_relations(tree: Tree) -> Relations:
     people = tree.people
     issues: list[Issue] = []
@@ -156,7 +110,7 @@ def build_relations(tree: Tree) -> Relations:
             )
         )
 
-    # Effective parents: declared `parents` first, then down-declared `children`, in sorted order.
+    # Effective parents: the record's own `parents`.
     declared: dict[str, list[str]] = {pid: [] for pid in people}
     for pid in sorted(people):
         for parent in people[pid].parents:
@@ -164,12 +118,6 @@ def build_relations(tree: Tree) -> Relations:
                 dangling(pid, "parents", parent)
             elif parent not in declared[pid]:
                 declared[pid].append(parent)
-    for pid in sorted(people):
-        for child in people[pid].children:
-            if child not in people:
-                dangling(pid, "children", child)
-            elif pid not in declared[child]:
-                declared[child].append(pid)
     for pid in sorted(declared):
         if len(declared[pid]) > 2:
             issues.append(
@@ -204,8 +152,7 @@ def build_relations(tree: Tree) -> Relations:
 
     # Spouse and marriage pairs, declared on either end.
     pairs: set[tuple[str, ...]] = set()
-    merged: dict[tuple[str, ...], list[CouplePartnership]] = {}
-    in_order: set[tuple[str, ...]] = set()  # couples whose partnerships came from one record's events, already in order
+    partnerships: dict[tuple[str, ...], list[CouplePartnership]] = {}
     for pid in sorted(people):
         person = people[pid]
         for other in person.spouse:
@@ -228,24 +175,16 @@ def build_relations(tree: Tree) -> Relations:
             else:
                 key = tuple(sorted((pid, other)))
                 pairs.add(key)
-                groups = merged.setdefault(key, [])
-                if marriage.distinct:
-                    in_order.add(key)
-                for group in groups:
-                    if not marriage.distinct and _same_partnership(group, marriage):
-                        _merge(group, marriage, key, issues)
-                        break
-                else:
-                    groups.append(
-                        CouplePartnership(
-                            type=marriage.type or "unknown",
-                            start=marriage.start,
-                            end=marriage.end,
-                            end_reason=marriage.end_reason,
-                            place=marriage.place,
-                            note=marriage.note,
-                        )
+                partnerships.setdefault(key, []).append(
+                    CouplePartnership(
+                        type=marriage.type or "unknown",
+                        start=marriage.start,
+                        end=marriage.end,
+                        end_reason=marriage.end_reason,
+                        place=marriage.place,
+                        note=marriage.note,
                     )
+                )
 
     couples: dict[str, Couple] = {}
     birth_couple: dict[str, str] = {}
@@ -258,8 +197,8 @@ def build_relations(tree: Tree) -> Relations:
     for key in sorted(pairs):
         cid = couple_id(list(key))
         couples.setdefault(cid, Couple(cid, list(key)))
-    for key, groups in sorted(merged.items()):
-        couples[couple_id(list(key))].partnerships = groups if key in in_order else sorted(groups, key=_start_key)
+    for key, found in sorted(partnerships.items()):
+        couples[couple_id(list(key))].partnerships = found
 
     kids: dict[str, list[str]] = {cid: [] for cid in couples}
     for child, cid in birth_couple.items():
