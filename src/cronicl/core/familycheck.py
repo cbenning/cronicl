@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import difflib
 
+from .catalog import SEX_WORDS
 from .dates import is_unknown, parse_between, parse_date, parse_span, plain_form, runs_backwards
 from .family import BEGIN, END
 from .issues import Issue
 from .textvalues import is_extension, normal_type, parse_bool
-from .validate import suggest
+from .validate import hint
 from .yamltext import Mapping, Sequence
 
 PERSON_KNOWN = {"name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "living", "refs", "bio"}
@@ -20,7 +21,6 @@ VITAL_KNOWN = {"date", "place", "note", "cite"}
 EVENT_KNOWN = {"type", "date", "place", "value", "note", "cite"}
 REFS_KNOWN = {"gedcom", "gallery"}
 COUPLE_KNOWN = {"events", "note"}
-SEX_WORDS = ("male", "female", "unknown", "other")
 COUPLE_ONLY = ("marriage", "divorce", "engagement", "civil-union", "partnership", "separation", "annulment", "end")
 ONCE_ONLY = ("burial", "cremation")
 _ALIASES = {"wedding": "marriage", "married": "marriage", "wed": "marriage", "marry": "marriage", "divorced": "divorce", "annulled": "annulment",
@@ -33,11 +33,6 @@ def type_guess(kind: str) -> str | None:
         return _ALIASES[kind]
     matches = difflib.get_close_matches(kind, COUPLE_ONLY, n=1, cutoff=0.75)
     return matches[0] if matches else None
-
-
-def _hint(key: str, known) -> str:
-    guess = suggest(key, known)
-    return f" (did you mean {guess!r}?)" if guess else ""
 
 
 def _keys(mapping: Mapping, known: set, prefix: str, owner: str, source: str, out: list[Issue]) -> None:
@@ -59,7 +54,7 @@ def _keys(mapping: Mapping, known: set, prefix: str, owner: str, source: str, ou
                     )
                 )
             else:
-                out.append(Issue("W-UNKNOWN-KEY", f"{owner}unknown key {prefix + str(key)!r}{_hint(str(key), known)}", source, line))
+                out.append(Issue("W-UNKNOWN-KEY", f"{owner}unknown key {prefix + str(key)!r}{hint(str(key), known)}", source, line))
         elif value == "":
             out.append(Issue("W-BLANK", f"{owner}{prefix}{key} is blank; give it a value or remove it", source, line))
 

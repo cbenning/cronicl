@@ -10,7 +10,7 @@ import difflib
 from .issues import Issue
 from .textvalues import is_extension
 
-__all__ = ["is_extension", "suggest"]
+__all__ = ["hint", "is_extension", "suggest", "unknown_keys"]
 
 
 
@@ -19,14 +19,14 @@ def suggest(key: str, known) -> str | None:
     return matches[0] if matches else None
 
 
-def _hint(key: str, known) -> str:
+def hint(key: str, known) -> str:
     guess = suggest(key, known)
     return f" (did you mean {guess!r}?)" if guess else ""
 
 
-def _unknown(keys, known, owner: str, prefix: str, where, out: list[Issue]) -> None:
+def unknown_keys(keys, known, owner: str, prefix: str, where, out: list[Issue]) -> None:
     for key in keys:
         if key in known or is_extension(str(key)):
             continue
         name = f"{prefix}{key}"
-        out.append(Issue("W-UNKNOWN-KEY", f"{owner}unknown key {name!r}{_hint(str(key), known)}", where))
+        out.append(Issue("W-UNKNOWN-KEY", f"{owner}unknown key {name!r}{hint(str(key), known)}", where))

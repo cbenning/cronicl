@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..core.issues import Issue
 from ..core.textvalues import parse_bool, parse_int
-from ..core.validate import _hint, _unknown  # noqa: F401
+from ..core.validate import unknown_keys
 from .galleries import gallery_issues
 from .links import valid_contact, valid_edit_url
 from .mapdata import map_issues
@@ -23,7 +23,7 @@ def site_issues(site: dict, people: dict) -> list[Issue]:
     if not isinstance(site, dict) or site.get("_unreadable"):
         return out
     path = "site.yml"
-    _unknown([k for k in site if isinstance(k, str)], SITE_KNOWN, "", "", path, out)
+    unknown_keys([k for k in site if isinstance(k, str)], SITE_KNOWN, "", "", path, out)
     for key in SITE_TEXT_KEYS:
         if key in site and _is_collection(site[key]):
             out.append(Issue("W-SITE-VALUE", f"{key} must be text; it is ignored", path))
@@ -42,7 +42,7 @@ def site_issues(site: dict, people: dict) -> list[Issue]:
         if not isinstance(block, dict):
             out.append(Issue("E-PRIVACY-MODE", "privacy must be a mapping such as `living: placeholder`; living people are treated as placeholders", path))
         else:
-            _unknown(list(block), PRIVACY_KNOWN, "", "privacy.", path, out)
+            unknown_keys(list(block), PRIVACY_KNOWN, "", "privacy.", path, out)
             if "living" in block:
                 setting = privacy_settings({"privacy": {"living": block["living"]}})
                 if setting.broken:
