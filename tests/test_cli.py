@@ -97,6 +97,16 @@ def test_a_person_added_with_new_appears_in_the_build(tmp_path, sample_ged):
     assert "smith-henry" in [e["id"] for e in index]
 
 
+def test_new_refuses_a_family_file_that_is_not_utf8(tmp_path, write_family, capsys):
+    write_family(tmp_path, "a:\n  name: {given: A}\n")
+    path = tmp_path / "family.yml"
+    path.write_bytes(path.read_bytes() + "b:\n  name: {given: Caf\u00e9}\n".encode("latin-1"))
+    before = path.read_bytes()
+    assert run("new", "--dir", tmp_path, "--given", "X", "--surname", "Y", "--apply") == 2
+    assert "family.yml is not valid UTF-8" in capsys.readouterr().err
+    assert path.read_bytes() == before
+
+
 def test_build_refuses_when_check_has_errors(tmp_path, write_family):
     # Review focus 5: a cycle must block the build, not hang it.
     write_family(tmp_path, "a:\n  name: {given: A}\n  parents: [a]\n")

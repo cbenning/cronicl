@@ -98,6 +98,8 @@
 - Fix: in the terminal app, Enter on the "Throw away what you typed?" question keeps the text instead of discarding it
   (y discards), the person picker no longer shows only "New person..." when the first 200 people are already excluded,
   and the free-choice hint says that Enter keeps what you typed. (#62)
+- Fix: `cronicl new` on a family file that is not valid UTF-8 now stops with an error naming the file instead of a
+  traceback, and writes nothing. (#45)
 
 ## 1.4.1
 
