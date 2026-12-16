@@ -14,6 +14,7 @@ from cronicl.core.recordedit import (
     list_replace,
     record_text,
     replace_record,
+    set_value_any,
 )
 from cronicl.core.yamltext import load_text
 
@@ -179,6 +180,26 @@ def test_replace_record_refuses_a_changed_key_or_broken_yaml():
         replace_record(FAMILY, ANNABELLA, "milbanke-annabella: {}\nextra: {}\n")
 
 
+@pytest.mark.parametrize("record", [ANNABELLA, "last-one"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "  KEY:\n    sex: female\n",  # indented, so it would nest under the record before it
+        "KEY: x\n",  # text, not a record of fields
+        "KEY:\n  sex: female\n...\n",  # a document end would cut off every record after it
+        "KEY:\n  sex: female\n---\nother: {}\n",
+    ],
+)
+def test_replace_record_refuses_text_that_is_no_longer_that_record(record, raw):
+    text = FAMILY + "\nlast-one:\n  sex: male\n"
+    with pytest.raises(EditRefused):
+        replace_record(text, record, raw.replace("KEY", record))
+
+
+def test_replacing_a_record_with_itself_changes_nothing():
+    assert replace_record(FAMILY, ANNABELLA, record_text(FAMILY, ANNABELLA)) == FAMILY
+
+
 def test_replace_record_keeps_the_files_line_endings():
     text = FAMILY.replace("\n", "\r\n")
     new = replace_record(text, ANNABELLA, "milbanke-annabella:\n  sex: female\n")
@@ -202,3 +223,13 @@ def test_list_replace_turns_a_plain_item_into_a_mapping():
     text = "ada:\n  events:\n    - birthday\n    - {type: residence}\n"
     new = list_replace(text, ("ada", "events"), 0, {"type": "census", "date": "1851"})
     assert new == "ada:\n  events:\n    - {type: census, date: 1851}\n    - {type: residence}\n"
+
+
+@pytest.mark.parametrize("parent", ["name: Bob", "birth: [x]", "birth: 1900"])
+def test_adding_under_a_value_that_is_not_a_mapping_is_refused(parent):
+    text = f"bob:\n  {parent}\n"
+    key = parent.split(":")[0]
+    with pytest.raises(EditRefused):
+        list_add(text, ("bob", key, "cite"), "src")
+    with pytest.raises(EditRefused):
+        set_value_any(text, ("bob", key, "cite"), ["src"])

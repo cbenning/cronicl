@@ -6,6 +6,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
@@ -31,7 +32,7 @@ class ProblemScreen(Screen):
 
     def compose(self) -> ComposeResult:
         yield Label("This family cannot be loaded yet", id="problem-title")
-        rows = [Option(f"{i.path or ''}{':' + str(i.line) if i.line else ''}  {i.message}", id=str(n)) for n, i in enumerate(self.issues)]
+        rows = [Option(Text(f"{i.path or ''}{':' + str(i.line) if i.line else ''}  {i.message}"), id=str(n)) for n, i in enumerate(self.issues)]
         yield OptionList(*rows, id="problems")
         yield Label("e opens the file at the error, r reloads", classes="hint")
         yield Footer()

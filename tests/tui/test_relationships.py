@@ -734,3 +734,16 @@ def test_the_partner_picker_skips_birth_parents_of_someone_adopted(tmp_path):
     assert "Sam Stranger" in shown
     for name in ("George", "Annabella", "Alma"):  # nobody of hers, birth or adoptive
         assert name not in shown, name
+
+
+def test_the_picker_lists_people_beyond_the_first_two_hundred_that_are_excluded(tmp_path):
+    people = "".join(f"p{n:03}:\n  name: {{given: Person, surname: S{n:03}}}\n" for n in range(250))
+    folder(tmp_path, family=people)
+
+    async def script(pilot, app):
+        family = app.session.family
+        shown = family.rows("", limit=200, exclude={f"p{n:03}" for n in range(200)})
+        found = family.rows("person", limit=200, exclude={f"p{n:03}" for n in range(200)})
+        return [r.id for r in shown][:3], len(shown), len(found)
+
+    assert drive(tmp_path, script) == (["p200", "p201", "p202"], 50, 50)

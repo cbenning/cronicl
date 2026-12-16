@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from ..core.generations import (  # noqa: F401
     LayoutError,
-    _couples_and_kids,
-    _generations,
-    _sibling_groups,
+    assign_generations,
+    couples_and_kids,
     generation_conflict,
 )
 from ..core.model import Tree
@@ -173,7 +172,7 @@ def _lower_founders(gen: dict[str, int], blocks: list[list[str]], parent_union, 
 
 
 def _layout_connected(tree: Tree) -> dict:
-    relations, unions, kids = _couples_and_kids(tree)
+    relations, unions, kids = couples_and_kids(tree)
     people = sorted(tree.people)
     parent_union = dict(relations.birth_couple)
 
@@ -186,7 +185,7 @@ def _layout_connected(tree: Tree) -> dict:
             "edges": [],
         }
 
-    gen = _generations(people, unions, kids)
+    gen = assign_generations(people, unions, kids)
     blocks = _blocks(people, unions)
     _lower_founders(gen, blocks, parent_union, relations.couples_of, kids)
     block_of = {pid: i for i, members in enumerate(blocks) for pid in members}
@@ -412,7 +411,7 @@ def compute_layout(tree: Tree) -> dict:
     people = sorted(tree.people)
     if not people:
         return _layout_connected(tree)
-    _, unions, kids = _couples_and_kids(tree)
+    _, unions, kids = couples_and_kids(tree)
     groups = _components(people, unions, kids)
     related = {pid for uid, members in unions.items() for pid in [*members, *kids[uid]]}
     # a person who is their own parent is still "related" (to themselves), so the cycle is reported, not hidden

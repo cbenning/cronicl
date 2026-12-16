@@ -4,7 +4,7 @@ import time
 from cronicl.core.generations import generation_conflict
 from cronicl.core.model import Person, Tree
 from cronicl.core.relations import build_relations
-from cronicl.site.layout import _couples_and_kids, _generations
+from cronicl.core.generations import assign_generations, couples_and_kids
 
 
 def big_tree_with_an_uncle_niece_couple(size: int) -> Tree:
@@ -51,7 +51,7 @@ def test_rows_follow_spouses_parents_and_siblings():
         "y": {"parents": ["x"]},
     }.items():
         tree.people[pid] = Person(id=pid, given=pid, **kw)
-    _, unions, kids = _couples_and_kids(tree)
-    gen = _generations(sorted(tree.people), unions, kids)
+    _, unions, kids = couples_and_kids(tree)
+    gen = assign_generations(sorted(tree.people), unions, kids)
     # the sibling rule is given up for the uncle–niece family, so the uncle sits with his niece
     assert gen == {"gp": 0, "sib": 1, "uncle": 2, "niece": 2, "kid": 3, "x": 0, "y": 1}
