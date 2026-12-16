@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - Change: a site with `privacy.living: placeholder` and no `privacy.id_salt` is now an error (`E-PRIVACY-NO-SALT`) and
   `build` refuses it, because unsalted placeholder ids can be guessed from names. Add any random `id_salt` (`cronicl
