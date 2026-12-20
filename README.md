@@ -175,7 +175,8 @@ read-only utilities. There is deliberately no bulk form.
 The viewer has two modes on the tree page, **Everyone** and **This person's line**, and a find box:
 
 - **Tree:** every person on a pan-and-zoom canvas (only what is on screen is drawn). Long names wrap onto two
-  lines; siblings and half-siblings always share a row.
+  lines; siblings and half-siblings always share a row. Ancestors sit in the row just above their children, each
+  partner sits on the side of their own parents, and child lines are stacked so they avoid crossing each other.
 - **Reading the tree:** at rest every connector is one quiet, light colour, box outlines are a plain grey that
   still stands out from the box, and hovering a person only accents that one box. Selecting a person shades their own line by generation: oldest ancestors
   deep red, the selected generation violet, the youngest descendants green, with partners dashed and everyone

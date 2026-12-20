@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fix: tree connectors crossed each other more often than they had to, most visibly in a focused tree. Ancestors
+  now sit in the row just above their children instead of staying in the top rows with a long line down, each
+  partner of a couple is drawn on the side of their own parents, and the child lines under one row of couples are
+  stacked so that a couple's lines do not cut through another couple's. On a 188-person tree this removes every
+  crossing from the focused trees and about half of them from the full tree.
+
 ## 1.5.0
 
 - Change: a site with `privacy.living: placeholder` and no `privacy.id_salt` is now an error (`E-PRIVACY-NO-SALT`) and

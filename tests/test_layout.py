@@ -277,8 +277,9 @@ def long_drop_tree(make_tree):
     their parents, beneath row 1 (which holds the spouse's side of the family)."""
     people = [person("gpp"), person("gp1", parents=["gpp"]), person("gp2")]
     people += [person(f"k{i}", parents=["gp1", "gp2"]) for i in range(3)]
-    # a has a recorded parent, so he stays in the row below her instead of moving down to his children
+    # a's sister a2 has a child one row below them, so a stays in her row instead of moving down to his children
     people += [person("sp1"), person("z", parents=["k0", "sp1"]), person("ga"), person("a", parents=["ga"]), person("b")]
+    people += [person("a2", parents=["ga"]), person("y", parents=["a2"])]
     people += [person(f"c{i}", parents=["a", "b"]) for i in range(3)]
     people += [person("x", parents=["a", "b"], spouse=["z"])]
     return make_tree(people)
@@ -287,8 +288,8 @@ def long_drop_tree(make_tree):
 def test_long_drops_never_pass_behind_other_people(make_tree):
     tree = long_drop_tree(make_tree)
     layout = compute_layout(tree)
-    gens = {n["id"]: n["y"] for n in layout["nodes"]}
-    assert gens["x"] > gens["a"] + 2 * NODE_H, "fixture should put x at least two rows below his parents"
+    row = row_numbers(layout)
+    assert row["x"] >= row["a"] + 2, "fixture should put x at least two rows below his parents"
     assert segments_crossing_foreign_boxes(layout) == []
     assert_invariants(tree, layout)
 
@@ -354,6 +355,50 @@ def test_a_couple_with_no_parents_in_the_tree_sits_in_the_row_just_above_their_c
     assert row["w"] == row["v"] == 2
     assert row["f1"] == row["f2"] == 1, "not left in the top row with a two-row line down to their child"
     assert row["t1"] == 0
+
+
+def row_numbers(layout):
+    rows = sorted({n["y"] for n in layout["nodes"]})
+    return {n["id"]: rows.index(n["y"]) for n in layout["nodes"]}
+
+
+def test_a_short_line_of_ancestors_sits_just_above_its_child(make_tree):
+    # f's line is two generations deep and m's is four. f shares m's row, and his parents and grandfather follow
+    # him down instead of staying in the top rows with a long line down to him.
+    people = [person("ggf"), person("gf1", parents=["ggf"]), person("gf2"), person("f", parents=["gf1", "gf2"])]
+    people += [person("mmmm"), person("mmm1", parents=["mmmm"]), person("mmm2")]
+    people += [person("mm1", parents=["mmm1", "mmm2"]), person("mm2"), person("m", parents=["mm1", "mm2"])]
+    people += [person("c", parents=["f", "m"])]
+    tree = make_tree(people)
+    layout = compute_layout(tree)
+    assert_invariants(tree, layout)
+    row = row_numbers(layout)
+    assert row["f"] == row["m"] == 3
+    assert row["gf1"] == row["gf2"] == 2
+    assert row["ggf"] == 1
+    assert connector_crossings(layout) == 0
+
+
+def test_a_couple_whose_children_sit_inside_another_bus_draws_its_bus_below_it(make_tree):
+    # c has a, b and e on their own and d with f. One bus must sit below the other, and only one way round lets
+    # neither couple's lines cut through the other's bus.
+    people = [person("a", parents=["c"]), person("b", parents=["c"]), person("c", spouse=["f"])]
+    people += [person("d", parents=["c", "f"]), person("e", parents=["c"]), person("f")]
+    tree = make_tree(people)
+    layout = compute_layout(tree)
+    assert_invariants(tree, layout)
+    assert connector_crossings(layout) == 0
+
+
+def test_a_couple_is_drawn_with_each_partner_on_the_side_of_their_own_parents(make_tree):
+    # f and i marry. f's parent e also has g, and i's parent b has only i: drawing the couple as f, i would put
+    # i between f and g, under e's bus, so it is drawn i, f instead.
+    people = [person("b"), person("e"), person("f", parents=["e"], spouse=["i"]), person("g", parents=["e"])]
+    people += [person("i", parents=["b"], spouse=["f"])]
+    tree = make_tree(people)
+    layout = compute_layout(tree)
+    assert_invariants(tree, layout)
+    assert connector_crossings(layout) == 0
 
 
 def components_of(layout):
