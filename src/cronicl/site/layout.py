@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from ..core.generations import (  # noqa: F401
     LayoutError,
     assign_generations,
@@ -155,17 +157,95 @@ def _pack(order: list[int], wanted: dict[int, float], widths: dict[int, float]) 
     return out
 
 
-def _lower_founders(gen: dict[str, int], blocks: list[list[str]], parent_union, couples_of, kids) -> None:
-    """Move each couple with no parents in the tree down to the row just above their nearest child.
+@dataclass
+class _Bus:
+    """One couple's child connector: a line down from the couple to the bus, and from the bus down to each child."""
 
-    Rows are counted from the top, so such a couple starts in the top row however far down their children are
-    (children move down when one of them marries into a longer line), with a connector running through every row
-    between. Nothing holds them up there, so they go down to their children.
+    junction: float  # where the line from the couple comes down
+    drops: list[float]  # where the lines to the children leave the bus
+    start: float = field(init=False)
+    end: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.start = min(self.junction, *self.drops)
+        self.end = max(self.junction, *self.drops)
+
+    def covers(self, x: float) -> bool:
+        """Whether an upright line at `x` would cut through this bus (or come so close it looks joined to it)."""
+        return self.start - BUS_PAD < x < self.end + BUS_PAD
+
+
+def _bus_levels(buses: dict[str, _Bus]) -> dict[str, int]:
+    """A level for each bus of one row of couples, 0 being nearest the couples; buses that overlap never share one.
+
+    The line from a couple down to its bus cuts through every bus drawn above it, and the lines from a bus down to
+    the children cut through every bus drawn below it. So a bus whose couple is over another bus goes above that
+    bus, and a bus with a child under another bus goes below it. When the rules make a loop, one crossing cannot be
+    avoided with the boxes where they are, and the bus with the fewest buses still to go above it is placed next.
     """
-    for members in blocks:
-        if any(pid in parent_union for pid in members):
-            continue
-        below = [gen[kid] for pid in members for uid in couples_of.get(pid, []) for kid in kids[uid]]
+    flat = {uid: bus for uid, bus in buses.items() if bus.start != bus.end}  # a straight drop has no horizontal line
+    below: dict[str, set[str]] = {uid: set() for uid in flat}  # uid -> the buses that must go lower than it
+    above: dict[str, set[str]] = {uid: set() for uid in flat}
+    by_start = sorted(flat, key=lambda u: (flat[u].start, u))
+    for i, a in enumerate(by_start):
+        for b in by_start[i + 1:]:
+            if flat[b].start >= flat[a].end + BUS_PAD:
+                break  # this bus and every one after it start too far right to meet bus a
+            for upper, lower in ((a, b), (b, a)):
+                if flat[lower].covers(flat[upper].junction) or any(flat[upper].covers(x) for x in flat[lower].drops):
+                    below[upper].add(lower)
+                    above[lower].add(upper)
+    waiting = {uid: len(above[uid]) for uid in flat}  # how many buses not yet placed must go above this one
+    level = {uid: 0 for uid in buses if uid not in flat}
+    taken: dict[int, list[_Bus]] = {}
+    while waiting:
+        uid = min(waiting, key=lambda u: (waiting[u], flat[u].start, u))
+        del waiting[uid]
+        bus = flat[uid]
+        lvl = max((level[other] + 1 for other in above[uid] if other in level), default=0)
+        while any(bus.start <= other.end + BUS_PAD and other.start <= bus.end + BUS_PAD for other in taken.get(lvl, [])):
+            lvl += 1
+        level[uid] = lvl
+        taken.setdefault(lvl, []).append(bus)
+        for lower in below[uid]:
+            if lower in waiting:
+                waiting[lower] -= 1
+    return level
+
+
+def _lower_to_children(gen: dict[str, int], unions: dict[str, list[str]], kids: dict[str, list[str]]) -> None:
+    """Move everyone down to the row just above their nearest child, the lowest rows first.
+
+    Rows are counted from the top, so a short line of ancestors starts in the top rows however far down its
+    children are (children move down when one of them marries into a longer line), with a connector running
+    through every row between. People who share a row because they are partners, or brothers and sisters, move
+    together.
+    """
+    root = {pid: pid for pid in gen}
+
+    def find(pid: str) -> str:
+        while root[pid] != pid:
+            root[pid] = root[root[pid]]
+            pid = root[pid]
+        return pid
+
+    def join(group: list[str]) -> None:
+        for pid in group[1:]:
+            if gen[pid] == gen[group[0]]:  # brothers and sisters may sit apart when a marriage in the family forces it
+                root[find(pid)] = find(group[0])
+
+    children: dict[str, list[str]] = {}
+    for uid, members in unions.items():
+        join(members)
+        for pid in members:
+            children.setdefault(pid, []).extend(kids[uid])
+    for group in children.values():
+        join(group)
+    rows: dict[str, list[str]] = {}
+    for pid in gen:
+        rows.setdefault(find(pid), []).append(pid)
+    for members in sorted(rows.values(), key=lambda m: (-gen[m[0]], m[0])):
+        below = [gen[kid] for pid in members for kid in children.get(pid, [])]
         if below and min(below) - 1 > gen[members[0]]:
             for pid in members:
                 gen[pid] = min(below) - 1
@@ -187,7 +267,7 @@ def _layout_connected(tree: Tree) -> dict:
 
     gen = assign_generations(people, unions, kids)
     blocks = _blocks(people, unions)
-    _lower_founders(gen, blocks, parent_union, relations.couples_of, kids)
+    _lower_to_children(gen, unions, kids)
     block_of = {pid: i for i, members in enumerate(blocks) for pid in members}
     labels = _family_labels(people, unions, parent_union)
     widths = {i: len(m) * NODE_W + (len(m) - 1) * H_GAP for i, m in enumerate(blocks)}
@@ -217,8 +297,29 @@ def _layout_connected(tree: Tree) -> dict:
     def block_center(b: int) -> float:
         return xl[b] + widths[b] / 2
 
+    def strain(b: int) -> float:
+        """How far the block's people sit from their parents, and its couples from their children."""
+        members = blocks[b]
+        total = sum(abs(center(pid) - junction_x(parent_union[pid])) for pid in members if pid in parent_union)
+        for uid in {uid for pid in members for uid in relations.couples_of.get(pid, [])}:
+            if kids[uid]:
+                total += abs(junction_x(uid) - sum(center(k) for k in kids[uid]) / len(kids[uid]))
+        return total
+
+    def orient(g: int) -> None:
+        """Draw each couple (or chain of marriages) in row g whichever way round puts its people nearer their own
+        parents and its couples nearer their children, so their connectors do not cross over the block."""
+        for b in rows[g]:
+            if len(blocks[b]) < 2:
+                continue
+            before = strain(b)
+            blocks[b].reverse()
+            if strain(b) >= before:
+                blocks[b].reverse()
+
     def down_sweep() -> None:
         for g in sorted(rows):
+            orient(g)
             desired: dict[int, float] = {}
             for b in rows[g]:
                 xs = [junction_x(parent_union[p]) for p in blocks[b] if p in parent_union]
@@ -229,6 +330,7 @@ def _layout_connected(tree: Tree) -> dict:
 
     def up_sweep() -> None:
         for g in sorted(rows, reverse=True):
+            orient(g)
             desired: dict[int, float] = {}
             for b in rows[g]:
                 xs: list[float] = []
@@ -268,32 +370,19 @@ def _layout_connected(tree: Tree) -> dict:
                 continue
             entry = _clear_entry(blocked, kx)
             routes[(uid, kid)] = (entry, None) if entry is not None else (kx, _nearest_free_column(blocked, kx))
-    spans: dict[str, tuple[float, float]] = {}
+    buses: dict[str, _Bus] = {}
     for uid in unions:
         if kids[uid]:
-            xs = [junction_x(uid)] + [routes[(uid, k)][1] if routes[(uid, k)][1] is not None else routes[(uid, k)][0] for k in kids[uid]]
-            spans[uid] = (min(xs), max(xs))
+            drops = [detour if detour is not None else entry for entry, detour in (routes[(uid, k)] for k in kids[uid])]
+            buses[uid] = _Bus(junction_x(uid), drops)
     level_of: dict[str, int] = {}
     levels_in_gen: dict[int, int] = {}
-    by_gen: dict[int, list[str]] = {}
-    for uid in spans:
-        by_gen.setdefault(gen[unions[uid][0]], []).append(uid)
-    for g, uids in by_gen.items():
-        ends: list[float] = []
-        for uid in sorted(uids, key=lambda u: (spans[u][0], u)):
-            start, end = spans[uid]
-            if start == end:  # straight drop: nothing horizontal to collide with
-                level_of[uid] = 0
-                continue
-            for lvl, last in enumerate(ends):
-                if start > last + BUS_PAD:
-                    level_of[uid] = lvl
-                    ends[lvl] = end
-                    break
-            else:
-                level_of[uid] = len(ends)
-                ends.append(end)
-        levels_in_gen[g] = max(len(ends), 1)
+    by_gen: dict[int, dict[str, _Bus]] = {}
+    for uid, bus in buses.items():
+        by_gen.setdefault(gen[unions[uid][0]], {})[uid] = bus
+    for g, row_buses in by_gen.items():
+        level_of.update(_bus_levels(row_buses))
+        levels_in_gen[g] = max(level_of[uid] for uid in row_buses) + 1
     row_top: dict[int, float] = {}
     cursor = float(MARGIN)
     for g in range(max(gen.values()) + 1):
