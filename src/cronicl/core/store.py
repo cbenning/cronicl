@@ -6,6 +6,7 @@ from pathlib import Path
 from .family import has_family, read_family
 from .issues import Issue
 from .model import Tree
+from .sources import load_sources
 from .yamltext import load_text
 
 
@@ -53,6 +54,8 @@ def load_tree(data_dir: Path) -> tuple[Tree, list[Issue]]:
     data_dir = Path(data_dir)
     site, issues = load_site(data_dir)
     tree = Tree(site=site, schema_version=_schema_version(site), data_dir=data_dir)
+    tree.sources, source_issues = load_sources(data_dir, tree.schema_version)
+    issues = issues + source_issues
     if not has_family(data_dir):
         if (data_dir / "family.yaml").exists():
             hint = "; found family.yaml: rename it to family.yml"

@@ -13,6 +13,7 @@ from .dates import bounds, parse_span, plain_form
 from .issues import Issue
 from .model import Event, LifeEvent, Partnership, Person
 from .textvalues import normal_type, parse_bool
+from .textvalues import text_of as _text
 from .yamltext import Mapping, Sequence, load_text
 
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -36,12 +37,6 @@ def family_files(data_dir: Path) -> list[Path]:
 def has_family(data_dir: Path) -> bool:
     data_dir = Path(data_dir)
     return (data_dir / "family.yml").exists() or (data_dir / "family").is_dir()
-
-
-def _text(value) -> str | None:
-    if isinstance(value, str):
-        return value.strip() or None
-    return None
 
 
 def _texts(value) -> list[str]:
