@@ -108,7 +108,7 @@ def test_citation_leftovers_stay_with_the_person_with_the_new_id(tmp_path):
     ada = ADA + "3 QUAY 3\n"
     _, tree, _ = run(tmp_path, CENSUS, ada)
     extra = (tmp_path / "archive" / "gedcom-extra.yml").read_text()
-    assert "SOUR 1851-census-ockham-surrey" in extra and "QUAY 3" in extra and "@S1@" not in extra
+    assert "SOUR @1851-census-ockham-surrey@" in extra and "QUAY 3" in extra and "@S1@" not in extra
 
 
 def test_source_level_leftovers_go_to_the_sources_extra_file_keyed_by_source_id(tmp_path):

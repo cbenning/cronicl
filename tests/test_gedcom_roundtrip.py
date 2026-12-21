@@ -147,3 +147,93 @@ def test_an_old_extra_file_is_kept_as_a_backup_not_deleted(tmp_path, capsys):
     assert not (tmp_path / "archive" / "gedcom-extra.yml").exists()
     assert (tmp_path / "archive" / "gedcom-extra.yml.bak").read_text(encoding="utf-8") == "a: |\n  1 _X y\n"
     assert "gedcom-extra.yml.bak" in capsys.readouterr().out
+
+
+RICH = """\
+0 HEAD
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Ada /Lovelace/
+1 OBJE
+2 FILE portraits/ada.jpg
+3 FORM jpeg
+3 TITL Portrait
+1 BIRT
+2 DATE 10 DEC 1815
+2 SOUR @S1@
+3 PAGE folio 12
+3 NOTE faint
+3 QUAY 3
+3 OBJE
+4 FILE scans/birth.pdf
+2 SOUR Plain register
+1 RESI
+2 SOUR @S2@
+3 PAGE 4
+0 @I2@ INDI
+1 NAME Will /King/
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I1@
+1 MARR
+2 DATE 1835
+2 OBJE
+3 FILE certs/marriage.pdf
+1 OBJE
+2 FILE https://example.org/wedding
+0 @S1@ SOUR
+1 TITL 1851 Census
+1 AUTH Clerk
+1 PUBL HO 107
+1 REPO @R1@
+1 NOTE Seen 2026
+1 OBJE
+2 FILE sources/census.pdf
+1 DATA
+2 EVEN BIRT
+0 @S2@ SOUR
+1 TITL Parish register
+1 REPO @R1@
+0 @R1@ REPO
+1 NAME The National Archives
+0 TRLR
+"""
+
+
+def shape(tree):
+    """Everything about sources, citations and media that a trip must keep, by person."""
+
+    def facts(ada):
+        return [ada.birth, *ada.events]
+
+    return {
+        "sources": sorted((s.title, s.author, s.publication, s.repository, s.note, [f.file for f in s.files]) for s in tree.sources.values()),
+        "cites": {
+            pid: [[(c.text, c.source and tree.sources[c.source].title, c.page, c.note, [m.file for m in c.media]) for c in f.citations] for f in facts(p) if f]
+            for pid, p in tree.people.items()
+        },
+        "media": {pid: ([(m.file, m.url, m.title) for m in p.media], {o: [m.file or m.url for m in refs] for o, refs in p.couple_media.items()},
+                        [[m.file for m in f.media] for f in facts(p) if f] + [[m.file for m in e.media] for e in p.partnerships]) for pid, p in tree.people.items()},
+    }
+
+
+def test_sources_round_trip_without_loss(tmp_path):
+    trees = trip(tmp_path, RICH)
+    assert trees[0].schema_version == 4 and len(trees[0].sources) == 2
+    assert shape(trees[1]) == shape(trees[0]) and shape(trees[2]) == shape(trees[0])
+    census = next(s for s in trees[2].sources.values() if s.title == "1851 Census")
+    assert census.repository == "The National Archives" and census.gedcom_id
+
+
+def test_what_was_set_aside_of_a_source_survives_every_trip_and_of_a_citation_the_first(tmp_path):
+    trip(tmp_path, RICH)
+    for n in range(3):
+        assert "EVEN BIRT" in (tmp_path / f"t{n}" / "archive" / "gedcom-extra-sources.yml").read_text()
+    for n in range(2):  # a citation's lines are written back under the right SOUR; the next import keeps them as unmapped text
+        assert "QUAY 3" in (tmp_path / f"t{n}" / "archive" / "gedcom-extra.yml").read_text()
+
+
+def test_a_plain_text_cite_survives_a_round_trip_as_plain_text(tmp_path):
+    trees = trip(tmp_path, HEAD + PERSON + "1 BIRT\n2 DATE 1900\n2 SOUR @S1@\n0 @S1@ SOUR\n1 TITL Parish book\n0 TRLR\n")
+    for tree in trees:
+        assert tree.sources == {} and tree.people["pilgrim-pat"].birth.extra["cite"] == ["Parish book"]

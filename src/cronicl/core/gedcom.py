@@ -379,8 +379,8 @@ def _event(node: Node, label: str, owner: str, extra: list[Node], issues: list[I
             if found:
                 citation, rest = found
                 citations.append(citation)
-                if rest:  # a QUAY or the like: kept, tied to the source's id (or the text of a plain citation)
-                    leftovers.append(Node(child.level, "SOUR", citation.source or citation.text, None, rest))
+                if rest:  # a QUAY or the like: kept, tied to the source's id as `@id@` (or to the text of a plain citation)
+                    leftovers.append(Node(child.level, "SOUR", f"@{citation.source}@" if citation.source else citation.text, None, rest))
                 continue
         if child.tag == "OBJE" and sources is not None:
             refs, rest = sources.media(child)

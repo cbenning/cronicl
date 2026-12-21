@@ -28,7 +28,7 @@ def problems(text: str) -> list[str]:
             if xref in xrefs:
                 out.append(f"line {number}: duplicate xref {xref}")
             xrefs.add(xref)
-        if level > 0 and tag in ("FAMC", "FAMS", "HUSB", "WIFE", "CHIL", "SUBM") or (tag == "SOUR" and value.startswith("@") and level > 0):
+        if level > 0 and tag in ("FAMC", "FAMS", "HUSB", "WIFE", "CHIL", "SUBM", "REPO") or (tag == "SOUR" and value.startswith("@") and level > 0):
             if POINTER.match(value):
                 pointers.append((number, value))
             else:

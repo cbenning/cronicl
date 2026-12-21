@@ -1,3 +1,4 @@
+import re
 from datetime import date
 
 import pytest
@@ -400,3 +401,129 @@ def test_placeholder_couples_do_not_put_the_smaller_id_first(tmp_path, write_fam
         husb = next(line.split()[2] for line in lines if line.startswith("1 HUSB"))
         wife = next(line.split()[2] for line in lines if line.startswith("1 WIFE"))
         assert numbers[husb] < numbers[wife]  # the order of the placeholders' numbers, not of the ids that spell names
+
+
+# ---- sources, citations and media ----------------------------------------------------------------------------
+
+SOURCES = """\
+census-1851:
+  title: 1851 Census, Ockham, Surrey
+  author: Clerk
+  publication: HO 107/1604
+  repository: The National Archives
+  note: Seen 2026
+  files: [sources/census.pdf]
+  links: [{url: "https://example.org/census", title: Transcript}]
+  publish: false
+parish:
+  title: Parish register
+  repository: The National Archives
+"""
+
+CITED = """\
+ada:
+  name: {given: Ada, surname: Lovelace}
+  birth:
+    date: 1815
+    cite: [{source: census-1851, page: folio 12, note: faint, media: [scans/birth.jpg]}, Plain book]
+    media: [{file: scans/birth.TIFF, title: The entry}]
+  events:
+    - {type: residence, place: Ockham, cite: {source: parish}, media: [https://example.org/house]}
+  media: [portrait.png, {url: "https://example.org/ada", title: Her page}]
+bob:
+  name: {given: Bob}
+ada + bob:
+  media: [wedding]
+  events:
+    - {type: marriage, date: 1835, cite: {source: parish, page: 3}, media: [certs/marriage.pdf]}
+"""
+
+
+@pytest.fixture
+def cited(tmp_path, write_family, write):
+    def build(family=CITED, sources=SOURCES, **kw):
+        write_family(tmp_path, family)
+        write(tmp_path, "sources.yml", sources)
+        write(tmp_path, "site.yml", "schema_version: 4\n")
+        tree, issues = load_tree(tmp_path)
+        assert [i for i in issues if i.severity == "error"] == []
+        return export(tree, **kw)
+
+    return build
+
+
+def xref_of(text, title):
+    return re.search(rf"0 (@S\d+@) SOUR\n1 TITL {re.escape(title)}\n", text).group(1)
+
+
+def test_a_structured_citation_exports_a_pointer_with_page_note_and_object(cited):
+    text = cited()
+    census = xref_of(text, "1851 Census, Ockham, Surrey")
+    assert f"1 BIRT\n2 DATE 1815\n2 SOUR {census}\n3 PAGE folio 12\n3 NOTE faint\n3 OBJE\n4 FILE scans/birth.jpg\n5 FORM jpg\n2 SOUR {xref_of(text, 'Plain book')}\n" in text
+    assert problems(text) == []
+
+
+def test_plain_text_cites_get_the_first_numbers_and_sources_follow(cited):
+    text = cited()
+    assert [xref_of(text, t) for t in ("Plain book", "1851 Census, Ockham, Surrey", "Parish register")] == ["@S1@", "@S2@", "@S3@"]
+
+
+def test_a_source_record_has_title_author_publication_repository_note_and_objects(cited):
+    text = cited()
+    repo = re.search(r"0 (@R\d+@) REPO\n1 NAME The National Archives\n", text).group(1)
+    assert (
+        f"0 {xref_of(text, '1851 Census, Ockham, Surrey')} SOUR\n1 TITL 1851 Census, Ockham, Surrey\n1 AUTH Clerk\n1 PUBL HO 107/1604\n1 REPO {repo}\n"
+        "1 NOTE Seen 2026\n1 OBJE\n2 FILE sources/census.pdf\n3 FORM pdf\n1 OBJE\n2 FILE https://example.org/census\n3 TITL Transcript\n"
+    ) in text  # `publish: false` does not keep a source out of the owner's own copy
+
+
+def test_a_repository_text_is_one_repo_record_however_many_sources_use_it(cited):
+    assert cited().count("0 @R1@ REPO") == 1 and "@R2@" not in cited()
+
+
+def test_media_on_person_couple_and_event_exports_obje(cited):
+    text = cited()
+    assert "1 OBJE\n2 FILE portrait.png\n3 FORM png\n1 OBJE\n2 FILE https://example.org/ada\n3 TITL Her page\n" in text
+    assert "2 SOUR @S1@\n2 OBJE\n3 FILE scans/birth.TIFF\n4 FORM tif\n4 TITL The entry\n" in text
+    assert "2 PLAC Ockham\n2 SOUR @S3@\n2 OBJE\n3 FILE https://example.org/house\n" in text
+    assert re.search(r"\n1 OBJE\n2 FILE wedding\n(?!3 )", text)  # no extension, so no FORM
+    assert "2 OBJE\n3 FILE certs/marriage.pdf\n4 FORM pdf\n" in text
+
+
+def test_plain_text_cites_export_as_before(family):
+    text = export(family)
+    assert "0 @S1@ SOUR\n1 TITL Babbage notes\n" in text
+    assert "REPO" not in text and "OBJE" not in text
+
+
+LIVING = """\
+kid:
+  name: {given: Kid}
+  birth: {date: 2012, cite: {source: parish, page: 4}, media: [kid.jpg]}
+old:
+  name: {given: Old}
+  birth: {date: 1800, cite: {source: census-1851}}
+  death: 1860
+"""
+
+
+def test_a_living_persons_citation_and_media_are_left_out_and_so_is_a_source_nothing_else_cites(cited):
+    text = cited(LIVING, mode="placeholder")
+    assert "Parish register" not in text and "kid.jpg" not in text and "1851 Census" in text
+    assert "REPO" in text  # the census still has a repository
+    assert "Parish register" in cited(LIVING, mode="placeholder", include_living=True)
+    assert "kid.jpg" in cited(LIVING, mode="placeholder", include_living=True)
+
+
+def test_a_source_nothing_cites_is_not_written(cited):
+    assert "SOUR\n1 TITL Parish register" not in cited("ada: {name: {given: Ada}, birth: {date: 1900, cite: {source: census-1851}}}\n")
+
+
+def test_what_the_importer_set_aside_is_written_back_with_its_pointer_made_right(cited):
+    extra = {"ada": "1 BIRT\n2 SOUR @census-1851@\n3 QUAY 3\n2 SOUR @gone@\n3 QUAY 1"}
+    source_extra = {"census-1851": "1 DATA\n2 EVEN BIRT\n1 OBJE\n2 _PRIM Y"}
+    text = cited(extra=extra, source_extra=source_extra)
+    census = xref_of(text, "1851 Census, Ockham, Surrey")
+    assert f"1 _BIRT\n2 SOUR {census}\n3 QUAY 3\n" in text and "QUAY 1" not in text
+    assert "1 OBJE\n2 FILE https://example.org/census\n3 TITL Transcript\n1 DATA\n2 EVEN BIRT\n1 _OBJE\n2 _PRIM Y\n" in text
+    assert problems(text) == []

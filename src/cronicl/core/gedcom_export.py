@@ -13,6 +13,7 @@ from .dates import parse_date, parse_span, to_gedcom
 from .issues import Issue
 from .living import counts_as_death, is_living
 from .model import Person, Tree
+from .sources import Citation, MediaRef, parse_cites, parse_media
 from .textvalues import cites_of, normal_type
 from .yamltext import load_text
 
@@ -26,7 +27,9 @@ _TAG_FOR_TYPE = {
     "census": ("CENS", False), "will": ("WILL", False), "probate": ("PROB", False), "adoption": ("ADOP", False),
 }
 _PARTNERSHIP_TYPES = ("marriage", "civil-union", "partnership", "engagement", "divorce", "annulment", "separation", "end")
-_MAPPED_TAGS = {"BIRT", "DEAT", "NAME", "NOTE", *(tag for tag, _ in _TAG_FOR_TYPE.values())}
+_MAPPED_TAGS = {"BIRT", "DEAT", "NAME", "NOTE", "OBJE", *(tag for tag, _ in _TAG_FOR_TYPE.values())}
+_SOURCE_MAPPED_TAGS = {"TITL", "AUTH", "PUBL", "REPO", "NOTE", "OBJE"}
+_FORMS = {"jpeg": "jpg", "tiff": "tif"}  # GEDCOM 5.5.1 names these two differently from their extensions
 _XREF_OK = re.compile(r"^[A-Za-z0-9_]{1,20}$")
 _EXTRA_LINE = re.compile(r"^\s*(\d+) (?:(@[^@\s]+@) )?(\S+)(?: (.*))?$")
 _POINTER_VALUE = re.compile(r"^@[^@\s]+@$")
@@ -39,6 +42,23 @@ def read_gedcom_extra(text: str | None) -> dict[str, str]:
         return {}
     data = load_text(text).data
     return {str(k): v for k, v in data.items() if isinstance(data, dict) and isinstance(v, str)} if isinstance(data, dict) else {}
+
+
+def read_gedcom_extra_sources(text: str | None) -> dict[str, str]:
+    """`archive/gedcom-extra-sources.yml` (what the importer set aside of source records) as {source id: GEDCOM lines}."""
+    return read_gedcom_extra(text)
+
+
+def _citations(structured: list[Citation], texts) -> list[Citation]:
+    """The citations of a fact: its own, or (for a tree built without them) one plain citation for each text."""
+    return list(structured) if structured else [Citation(text=text) for text in cites_of(texts)]
+
+
+def _form(path: str) -> str | None:
+    """The GEDCOM FORM of a file from its extension; None when it has none."""
+    _, dot, extension = path.rpartition(".")
+    extension = extension.lower()
+    return _FORMS.get(extension, extension) if dot and extension.isalnum() else None
 
 
 def _coordinate(value: float, positive: str, negative: str) -> str:
@@ -82,18 +102,18 @@ def _span(start: str | None, end: str | None) -> str | None:
 
 
 class _Export:
-    def __init__(self, tree: Tree, mode: str, cutoff: int, today: date, places: dict, extra: dict, include_living: bool):
-        self.tree, self.places, self.extra = tree, places, extra
+    def __init__(self, tree: Tree, mode: str, cutoff: int, today: date, places: dict, extra: dict, include_living: bool, source_extra: dict | None = None):
+        self.tree, self.places, self.extra, self.source_extra = tree, places, extra, source_extra or {}
         self.issues: list[Issue] = []
         redacting = mode in ("placeholder", "hidden") and not include_living
         self.living = {pid for pid, p in tree.people.items() if redacting and is_living(p, today, cutoff)}
         self.places = {" ".join(str(k).split()).casefold(): v for k, v in places.items()}
         self.hidden = self.living if mode == "hidden" else set()
         self.today = today
-        self.cites: dict[str, str] = {}
         self.out = _Writer()
         self.person_xref: dict[str, str] = {}
-        self.sources: dict[str, str] = {}
+        self.cite_xrefs: dict[tuple[str, str], str] = {}  # ("text", plain citation) or ("source", source id) -> SOUR xref
+        self.repo_xrefs: dict[str, str] = {}  # repository text -> REPO xref
 
     # ---- cross references -------------------------------------------------------------------------------------
     def assign_xrefs(self) -> None:
@@ -132,11 +152,22 @@ class _Export:
         self.taken.add(f"{prefix}{number}")
         return f"@{prefix}{number}@"
 
-    def source_xref(self, text: str) -> str:
-        return self.sources[text]
+    def cite_key(self, citation: Citation) -> tuple[str, str]:
+        """What a citation is numbered by: its source, or its text (also when the source it names does not exist)."""
+        return ("source", citation.source) if citation.source in self.tree.sources else ("text", citation.text)
+
+    def media(self, level: int, ref: MediaRef) -> None:
+        w = self.out
+        w.line(level, "OBJE")
+        w.line(level + 1, "FILE", ref.file or ref.url or "")
+        form = _form(ref.file) if ref.file else None  # a web address has no format to name
+        if form:
+            w.line(level + 2, "FORM", form)
+        if ref.title:
+            w.line(level + 2, "TITL", ref.title)
 
     # ---- fact blocks -------------------------------------------------------------------------------------------
-    def fact_tail(self, level: int, *, date_text=None, place=None, note=None, cites=()) -> None:
+    def fact_tail(self, level: int, *, date_text=None, place=None, note=None, cites=(), media=()) -> None:
         w = self.out
         if date_text:
             w.line(level, "DATE", date_text)
@@ -149,8 +180,17 @@ class _Export:
                 w.line(level + 2, "LONG", _coordinate(coords[1], "E", "W"))
         if note:
             w.line(level, "NOTE", note)
-        for text in cites:
-            w.line(level, "SOUR", self.source_xref(text), pointer=True)
+        for citation in cites:
+            w.line(level, "SOUR", self.cite_xrefs[self.cite_key(citation)], pointer=True)
+            if citation.source in self.tree.sources:
+                if citation.page:
+                    w.line(level + 1, "PAGE", citation.page)
+                if citation.note:
+                    w.line(level + 1, "NOTE", citation.note)
+                for ref in citation.media:
+                    self.media(level + 1, ref)
+        for ref in media:
+            self.media(level, ref)
 
     def vital(self, tag: str, event, *, unknown_means_y: bool = False) -> None:
         if event is None:
@@ -158,13 +198,13 @@ class _Export:
         extra = event.extra or {}
         date_text = _date_text(event.date)
         note = extra.get("note") if isinstance(extra.get("note"), str) else None
-        cites = cites_of(extra.get("cite"))
-        if not (date_text or event.place or note or cites):
+        cites = _citations(event.citations, extra.get("cite"))
+        if not (date_text or event.place or note or cites or event.media):
             if unknown_means_y:
                 self.out.line(1, tag, "Y")
             return
         self.out.line(1, tag)
-        self.fact_tail(2, date_text=date_text, place=event.place, note=note, cites=cites)
+        self.fact_tail(2, date_text=date_text, place=event.place, note=note, cites=cites, media=event.media)
 
     def life_event(self, e, adopted_into: str | None = None) -> None:
         date_text = _date_text(e.date) if e.date else _span(_date_text(e.start), _date_text(e.end))
@@ -175,25 +215,49 @@ class _Export:
         self.out.line(1, tag, payload)
         if tag == "EVEN":
             self.out.line(2, "TYPE", e.type)
-        self.fact_tail(2, date_text=date_text, place=e.place, note=e.note, cites=e.cite)
+        self.fact_tail(2, date_text=date_text, place=e.place, note=e.note, cites=_citations(e.citations, e.cite), media=e.media)
         if tag == "ADOP" and adopted_into:
             self.out.line(2, "FAMC", adopted_into, pointer=True)  # the family that adopted them, as the standard asks
 
     # ---- records -----------------------------------------------------------------------------------------------
     def collect_cites(self, people: list[Person], fam_entries: list, extras: list = ()) -> None:
-        found: set[str] = set()
+        """Number the SOUR records: each distinct plain text first (in text order), then each cited source (in id order)."""
+        found: set[tuple[str, str]] = set()
         for person in people:
             for vital in (person.birth, person.death):
                 if vital is not None:
-                    found.update(cites_of((vital.extra or {}).get("cite")))
+                    found.update(self.cite_key(c) for c in _citations(vital.citations, (vital.extra or {}).get("cite")))
             for e in person.events:
-                found.update(e.cite)
+                found.update(self.cite_key(c) for c in _citations(e.citations, e.cite))
         for entry in fam_entries:
-            found.update(entry.cite)
+            found.update(self.cite_key(c) for c in _citations(entry.citations, entry.cite))
         for entry in extras:
-            found.update(cites_of(entry.get("cite")))
-        for number, text in enumerate(sorted(found), start=1):
-            self.sources[text] = self.fresh("S", number)
+            found.update(self.cite_key(c) for c in self.raw_citations(entry))
+        for number, key in enumerate(sorted(found, key=lambda key: (key[0] == "source", key[1])), start=1):
+            self.cite_xrefs[key] = self.fresh("S", number)
+        repositories = sorted({self.tree.sources[sid].repository for kind, sid in found if kind == "source" and self.tree.sources[sid].repository})
+        for number, text in enumerate(repositories, start=1):
+            self.repo_xrefs[text] = self.fresh("R", number)
+
+    def raw_citations(self, entry) -> list[Citation]:
+        """The citations of an event of a couple record that is written as an EVEN, read from the record as written."""
+        return parse_cites(entry.get("cite"), self.tree.sources, [], "", "", None)
+
+    def source_record(self, source, xref: str) -> None:
+        w = self.out
+        w.line(0, "SOUR", "", xref)
+        w.line(1, "TITL", source.title or source.id)
+        for tag, value in (("AUTH", source.author), ("PUBL", source.publication)):
+            if value:
+                w.line(1, tag, value)
+        if source.repository:
+            w.line(1, "REPO", self.repo_xrefs[source.repository], pointer=True)
+        if source.note:
+            w.line(1, "NOTE", source.note)
+        for ref in source.files + source.links:
+            self.media(1, ref)
+        if source.id in self.source_extra:
+            w.raw(self.extra_lines(self.source_extra[source.id], source.id, _SOURCE_MAPPED_TAGS, "archive/gedcom-extra-sources.yml"))
 
     def run(self) -> str:
         tree, w = self.tree, self.out
@@ -226,9 +290,15 @@ class _Export:
             self.individual(by_id[pid], sorted(famc.get(pid, []), key=lambda link: link[1]), fams_of.get(pid, []))
         for fam in fams:
             self.family(fam)
-        for text, xref in sorted(self.sources.items(), key=lambda item: item[0]):
-            w.line(0, "SOUR", "", xref)
-            w.line(1, "TITL", text)
+        for (kind, name), xref in self.cite_xrefs.items():
+            if kind == "source":
+                self.source_record(tree.sources[name], xref)
+            else:
+                w.line(0, "SOUR", "", xref)
+                w.line(1, "TITL", name)
+        for text, xref in self.repo_xrefs.items():
+            w.line(0, "REPO", "", xref)
+            w.line(1, "NAME", text)
         w.raw("0 TRLR")
         return "\n".join(w.lines) + "\n"
 
@@ -257,6 +327,8 @@ class _Export:
                 self.life_event(event, adopted_into)
             if person.body:
                 w.line(1, "NOTE", person.body)
+            for ref in person.media:
+                self.media(1, ref)
             if person.id in self.extra:
                 w.raw(self.person_extra(person.id))
         for xref_, adopted in famc:
@@ -269,18 +341,22 @@ class _Export:
             w.line(1, "FAMS", ref, pointer=True)
 
     def person_extra(self, pid: str) -> str:
-        """The lines the importer set aside for a person, safe to write again.
+        return self.extra_lines(self.extra[pid], pid, _MAPPED_TAGS, "archive/gedcom-extra.yml")
+
+    def extra_lines(self, lines: str, owner: str, mapped: set[str], file: str) -> str:
+        """The lines the importer set aside for a person or a source, safe to write again.
 
         Their text is escaped again (the importer read `@@` as `@`). A line that points at another record (`@S9@`) or
         belongs to a family block is dropped with its sub-lines: the records it named are not in this file, and our
         numbering differs from the original's, so a kept pointer could link to the wrong record. What was set aside
         under a tag the importer maps (`1 BURI` with an `AGE` line) is written under `_BURI`: written as BURI it would
-        be a second burial, and re-importing it would invent an event each time round.
+        be a second burial, and re-importing it would invent an event each time round. A `SOUR @id@` that names a
+        source written in this file points at that record again.
         """
         blocks: list[list[str]] = []  # one entry per level-1 line: [head, its sub-lines...]
         skipping_from: int | None = None
         dropped_family = dropped_pointer = False
-        for raw in self.extra[pid].split("\n"):
+        for raw in lines.split("\n"):
             match = _EXTRA_LINE.match(raw)
             if not match:
                 continue
@@ -291,22 +367,23 @@ class _Export:
             if level == 0:
                 skipping_from, dropped_family = 0, True
                 continue
-            if xref or _POINTER_VALUE.match(value.strip()):
+            made = self.cite_xrefs.get(("source", value.strip().strip("@"))) if tag == "SOUR" and _POINTER_VALUE.match(value.strip()) else None
+            if not made and (xref or _POINTER_VALUE.match(value.strip())):
                 skipping_from, dropped_pointer = level, True
                 continue
             if level == 1:
-                tag = "_" + tag if tag in _MAPPED_TAGS else tag
+                tag = "_" + tag if tag in mapped else tag
                 blocks.append([])
             if not blocks:
                 continue
-            text = value.replace("@", "@@")
+            text = made or value.replace("@", "@@")
             blocks[-1].append(f"{level} {tag}" + (f" {text[:_CHUNK]}" if text else ""))
             for start in range(_CHUNK, len(text), _CHUNK):
                 blocks[-1].append(f"{level + 1} CONC {text[start:start + _CHUNK]}")
         if dropped_family:
-            self.issues.append(Issue("W-GEDCOM-EXTRA-FAM", f"{pid}: lines about a family in archive/gedcom-extra.yml are not exported"))
+            self.issues.append(Issue("W-GEDCOM-EXTRA-FAM", f"{owner}: lines about a family in {file} are not exported"))
         if dropped_pointer:
-            self.issues.append(Issue("W-GEDCOM-EXTRA-POINTER", f"{pid}: lines in archive/gedcom-extra.yml that point at other records are not exported"))
+            self.issues.append(Issue("W-GEDCOM-EXTRA-POINTER", f"{owner}: lines in {file} that point at other records are not exported"))
         kept = [b for b in blocks if len(b) > 1 or " " in b[0].split(" ", 1)[1].strip()]  # a bare parent says nothing
         return "\n".join(line for block in kept for line in block)
 
@@ -362,6 +439,7 @@ class _Export:
                     "children": children if index == 0 else [],
                     "adopted": adopted.get(key, set()) if index == 0 else set(),
                     "extras": [] if redacted or index else self.other_couple_events(key),
+                    "media": [] if redacted or index or len(key) < 2 else people[key[0]].couple_media.get(key[1], []),
                 })
         return fams
 
@@ -408,18 +486,22 @@ class _Export:
             note = entry.get("note")
             self.fact_tail(2, date_text=_date_text(entry.get("date")) if isinstance(entry.get("date"), str) else None,
                            place=entry.get("place") if isinstance(entry.get("place"), str) else None,
-                           note=note if isinstance(note, str) and note.strip() else None, cites=cites_of(entry.get("cite")))
+                           note=note if isinstance(note, str) and note.strip() else None, cites=self.raw_citations(entry),
+                           media=parse_media(entry.get("media"), [], "", "", None))
+        for ref in fam["media"]:
+            self.media(1, ref)
 
     def partnership(self, p) -> None:
         w = self.out
         begin = {"marriage": "MARR", "engagement": "ENGA"}.get(p.type or "")
-        if begin or p.start or p.place or p.note or p.cite or p.type:
+        cites = _citations(p.citations, p.cite)
+        if begin or p.start or p.place or p.note or cites or p.media or p.type:
             if begin:  # the importer only believes a MARR/ENGA that has a DATE or PLAC, or says Y
                 w.line(1, begin, "" if (p.start and _date_text(p.start)) or p.place else "Y")
             else:
                 w.line(1, "EVEN")
                 w.line(2, "TYPE", p.type or "partnership")
-            self.fact_tail(2, date_text=_date_text(p.start), place=p.place, note=p.note, cites=p.cite)
+            self.fact_tail(2, date_text=_date_text(p.start), place=p.place, note=p.note, cites=cites, media=p.media)
         if p.end is not None:
             tag = {"divorce": "DIV", "annulment": "ANUL"}.get(p.end_reason or "")
             end_date = _date_text(p.end)
@@ -450,16 +532,16 @@ def _engaged_then_married(partnerships: list) -> list[list]:
 
 def export_gedcom(
     tree: Tree, *, mode: str = "full", cutoff: int = 100, today: date | None = None, places: dict | None = None,
-    extra: dict | None = None, include_living: bool = False,
+    extra: dict | None = None, include_living: bool = False, source_extra: dict | None = None,
 ) -> tuple[str, list[Issue]]:
     """The tree as GEDCOM 5.5.1 text and the issues met on the way.
 
     `mode` is the site's `privacy.living` (`full`, `placeholder`, `hidden`); `places` maps a casefolded place name to
-    (lat, lon); `extra` maps a person id to GEDCOM lines the importer set aside.
+    (lat, lon); `extra` maps a person id, and `source_extra` a source id, to GEDCOM lines the importer set aside.
     """
-    export = _Export(tree, mode, cutoff, today or date.today(), places or {}, extra or {}, include_living)
+    export = _Export(tree, mode, cutoff, today or date.today(), places or {}, extra or {}, include_living, source_extra)
     text = export.run()
     return text, export.issues
 
 
-__all__ = ["export_gedcom", "read_gedcom_extra", "parse_span"]
+__all__ = ["export_gedcom", "read_gedcom_extra", "read_gedcom_extra_sources", "parse_span"]
