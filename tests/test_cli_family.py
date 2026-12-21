@@ -20,7 +20,7 @@ BASE = (
 def test_init_makes_a_clean_family_folder(tmp_path, capsys):
     assert run("init", "--dir", tmp_path) == 0
     site = (tmp_path / "site.yml").read_text(encoding="utf-8")
-    assert "schema_version: 3" in site and "living: full" in site
+    assert "schema_version: 4" in site and "living: full" in site
     import re
 
     assert re.search(r"id_salt: [0-9a-f]{16}", site)
