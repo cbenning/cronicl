@@ -10,6 +10,7 @@ from .generations import generation_conflict
 from .media import ALLOWED, MAX_BYTES, resolve, safe_relative
 from .model import Person, Tree
 from .relations import all_parents, build_relations
+from .sourcecheck import source_issues
 from .slug import is_valid_id
 
 
@@ -167,6 +168,7 @@ def check_tree(tree: Tree, load_issues: list[Issue] | None = None) -> list[Issue
         guard(person.id, lambda person=person: person_step(person), issues, person.location)
 
     guard("dates", lambda: _date_sanity(tree, relations, issues), issues)
+    guard("sources", lambda: issues.extend(source_issues(tree)), issues, "sources.yml")
 
     def cycles_step() -> None:
         # every parent link: a loop through a birth line hidden by adoption counts

@@ -15,12 +15,12 @@ from .textvalues import is_extension, normal_type, parse_bool
 from .validate import hint
 from .yamltext import Mapping, Sequence
 
-PERSON_KNOWN = {"name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "living", "refs", "bio"}
+PERSON_KNOWN = {"name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "media", "living", "refs", "bio"}
 NAME_KNOWN = {"given", "surname", "prefix", "suffix", "nickname", "also"}
-VITAL_KNOWN = {"date", "place", "note", "cite"}
-EVENT_KNOWN = {"type", "date", "place", "value", "note", "cite"}
+VITAL_KNOWN = {"date", "place", "note", "cite", "media"}
+EVENT_KNOWN = {"type", "date", "place", "value", "note", "cite", "media"}
 REFS_KNOWN = {"gedcom", "gallery"}
-COUPLE_KNOWN = {"events", "note"}
+COUPLE_KNOWN = {"events", "note", "media"}
 COUPLE_ONLY = ("marriage", "divorce", "engagement", "civil-union", "partnership", "separation", "annulment", "end")
 ONCE_ONLY = ("burial", "cremation")
 _ALIASES = {"wedding": "marriage", "married": "marriage", "wed": "marriage", "marry": "marriage", "divorced": "divorce", "annulled": "annulment",
@@ -104,7 +104,7 @@ def _events(entries, owner: str, source: str, out: list[Issue], *, couple: bool)
             continue
         line = entries.lines[number - 1]
         _keys(entry, EVENT_KNOWN, f"events[{number}].", owner, source, out)
-        _shape(entry, ("type", "date", "place", "value", "note", "cite"), f"events[{number}].", owner, source, out, lists_ok=("cite",))
+        _shape(entry, ("type", "date", "place", "value", "note"), f"events[{number}].", owner, source, out)  # `cite` is read by sources.py
         kind = normal_type(entry.get("type"))
         label = kind or "event"
         if couple and kind and kind not in COUPLE_ONLY:
@@ -173,7 +173,7 @@ def family_person_issues(person) -> list[Issue]:
             value = raw.get(key)
             if isinstance(value, Mapping):
                 _keys(value, VITAL_KNOWN, f"{key}.", owner, source, out)
-                _shape(value, ("date", "place", "note", "cite"), f"{key}.", owner, source, out, lists_ok=("cite",))
+                _shape(value, ("date", "place", "note"), f"{key}.", owner, source, out)  # `cite` is read by sources.py
                 _date(value.get("date"), key, value.lines.get("date"), owner, source, out, spans_ok=False)
             elif isinstance(value, str):
                 _date(value, key, raw.lines.get(key), owner, source, out, spans_ok=False)
