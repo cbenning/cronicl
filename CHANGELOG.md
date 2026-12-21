@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add: sources and media (format version 4). `sources.yml` describes each document once (title, author, publication,
+  repository, note, files, links); `cite:` may hold mappings (`source`, `page`, `note`, `media`) beside plain text;
+  `media:` attaches files under `media/` and web links to a person, a couple, `birth`, `death` and any event.
+  `check` reports unknown and unused sources and missing, unsafe or large files and bad links (`E-NEEDS-SCHEMA-4`,
+  `E-BAD-SOURCES`, `E-SOURCE-KEY`, `E-SOURCE-SHAPE`, `E-DANGLING-SOURCE`, `W-SOURCE-NO-TITLE`, `W-SOURCE-UNUSED`,
+  `W-MEDIA-MISSING`, `W-MEDIA-UNSAFE`, `W-MEDIA-LARGE`, `W-MEDIA-BAD-URL`), and `cronicl schema sources` prints the
+  schema of `sources.yml`. `schema_version: 3` is still read, and `cronicl init` now writes 4. GEDCOM import and
+  export map `SOUR`, `REPO`, `PAGE` and `OBJE` to and from sources, citations and media. The CLI commands, the TUI
+  screens and publishing come in later changes; the site shows a source's title as it shows a plain `cite`.
 - Fix: tree connectors crossed each other more often than they had to, most visibly in a focused tree. Ancestors
   now sit in the row just above their children instead of staying in the top rows with a long line down, each
   partner of a couple is drawn on the side of their own parents, and the child lines under one row of couples are

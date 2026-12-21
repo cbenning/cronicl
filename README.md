@@ -230,9 +230,10 @@ deselects). A person picked with the keyboard moves focus to the panel, and clos
 ## Data layout
 
 ```
-site.yml            title, intro, home, schema_version: 3, privacy settings
+site.yml            title, intro, home, schema_version (3 or 4), privacy settings
 family.yml          every person and couple (or a family/ folder of .yml files in the same format)
-media/              portrait images named by `portrait:` in a record
+sources.yml         optional: the documents the family's facts come from (schema_version: 4)
+media/              portrait images named by `portrait:`, and the files of sources and `media:` lists
 archive/            original .ged files, unmodified; material set aside by import
 ```
 
@@ -372,7 +373,48 @@ GEDCOM but are not shown on the site yet.
 
 `import-gedcom` turns a `SOUR` line under a birth, death, event or marriage into `cite` (a pointer is replaced by
 the source record's title, abbreviation or text), and a `NOTE` there into `note`. `export-gedcom` writes each
-distinct source text once as a `SOUR` record and points the facts at it.
+distinct source text once as a `SOUR` record and points the facts at it. A source with more to it than a title
+becomes a source and a citation mapping instead; see the next section.
+
+### Sources and media
+
+A plain `cite:` text names a source in words. To keep what a source is (its title, author, repository, the scanned
+document, a link to it), describe it once in `sources.yml`, and cite it by id from any number of facts. This needs
+`schema_version: 4` in `site.yml` (`cronicl init` writes it; change a version 3 folder by hand when you start).
+
+```yaml
+# sources.yml
+census-1851-ockham:
+  title: 1851 Census, Ockham, Surrey
+  repository: The National Archives
+  publication: HO 107/1604
+  files: [sources/census-1851-ockham.pdf]
+  links: ["https://www.familysearch.org/ark:/61903/1:1:XXXX"]
+```
+
+```yaml
+# family.yml
+ada:
+  birth:
+    date: 1815-12-10
+    cite:
+      - {source: census-1851-ockham, page: folio 12, note: faint, media: [scans/birth-entry.jpg]}
+      - Parish register
+  media: [portraits/ada.jpg, "https://example.org/pages/ada"]
+```
+
+A `cite` may mix text and mappings. `media:` takes files (a path under `media/`) and web links (`http://` or
+`https://`), as text or as `{file: ..., title: ...}` / `{url: ..., title: ...}`, on a person, a couple, `birth`,
+`death` and any event. `check` reports a citation of an unknown source (`E-DANGLING-SOURCE`), a source nobody cites
+(`W-SOURCE-UNUSED`), a media file that is missing, outside `media/` or over 20 MB, a bad link, and any of this in a
+version 3 folder (`E-NEEDS-SCHEMA-4`). `cronicl schema sources` prints the schema of `sources.yml`. The site, CLI
+and TUI show a citation of a source by its title, as they show a plain text; `media:` lists and the files of sources
+are not published yet. Commands to add sources and attach files, and publishing, come later (`docs/roadmap.md`).
+
+`import-gedcom` makes a source of a `SOUR` record that has more than a title (author, publication, repository,
+note, objects) or that a fact cites with a `PAGE`, `NOTE` or `OBJE`, and turns `OBJE` records into `media`. File
+names are kept as written, so copy the files into `media/`; `check` lists the ones that are missing.
+`export-gedcom` writes sources, `REPO` records, citations and `OBJE` back out.
 
 ### Writing YAML safely
 
@@ -715,7 +757,9 @@ an existing file.
   events (standard tags such as `OCCU`, `RESI`, `BURI`; anything else as `EVEN` with `TYPE`), `bio` as a `NOTE`,
   and one `FAM` per partnership (marriage, engagement, divorce, annulment; other couple events as `EVEN`), with
   children, parents and links. Dates are written GEDCOM-style (`1850-03-15` is `15 MAR 1850`). A place that has
-  coordinates in `places:` gets a `MAP` with `LATI` and `LONG`.
+  coordinates in `places:` gets a `MAP` with `LATI` and `LONG`. Sources from `sources.yml` become `SOUR` records
+  (with `REPO` records), a citation mapping a `SOUR` pointer with `PAGE`, `NOTE` and `OBJE`, and `media:` an `OBJE`
+  with `FILE`, `FORM` and `TITL`; `publish` does not matter to an export.
 - **Adoption:** a person with both kinds of parents gets two `FAMC` links, the birth family first (with `PEDI
   birth`) and the adoptive family with `PEDI adopted`; an `adoption` event is written as `ADOP` and names the
   adoptive family. On import, a `FAMC` with `PEDI adopted` (or the family an `ADOP` event names) becomes

@@ -20,7 +20,7 @@ The key words MUST, SHOULD and MAY are used as in RFC 2119.
 ## 2. The data folder
 
 ```
-site.yml        settings for the generated site (schema_version: 3)
+site.yml        settings for the generated site (schema_version: 3 or 4)
 family.yml      every person and couple
 sources.yml     optional: the sources that facts cite (format version 4)
 media/          portraits, named by `portrait:`; files named by `media:` and by sources
@@ -393,8 +393,8 @@ family's `FAMC` first, then the adoptive one with `PEDI adopted`. `ADOP HUSB` or
 attributes (BAPM, CHR, CONF, BURI, CREM, IMMI, EMIG, NATU, RESI, OCCU, EDUC, RELI, NATI, GRAD, RETI, CENS, WILL,
 PROB, ADOP) become `events`, and so does an `EVEN` with a `TYPE` (the type as written); a family's MARR, DIV, ENGA and
 ANUL become events in the couple's record, of type `marriage`, `divorce`, `engagement` and `annulment`, and a family
-`EVEN` whose `TYPE` is `civil-union`, `partnership`, `separation` or `end` becomes that event. A `SOUR` line becomes
-`cite` and a `NOTE` becomes `note` (a pointer to a `NOTE` record is replaced by its text). GEDCOM dates convert to the
+`EVEN` whose `TYPE` is `civil-union`, `partnership`, `separation` or `end` becomes that event. A `SOUR` line
+becomes a citation (below) and a `NOTE` becomes `note` (a pointer to a `NOTE` record is replaced by its text). GEDCOM dates convert to the
 forms of §5: a dual year (`1700/01`) is the later year, the `@#DGREGORIAN@` escape is dropped, and an interpreted
 date (`INT 1850 (eighteen fifty)`) gives the date with its words kept in the note; a date in another calendar
 (`@#DJULIAN@`) or one that does not convert is kept as written (`W-DATE-UNPARSED`). Anything that
@@ -402,5 +402,36 @@ cannot be mapped is set aside in `archive/gedcom-extra.yml`, keyed by person id,
 `refs.gedcom` keeps the original record id. A second `INDI` or `FAM` record with the same id is skipped
 (`W-GEDCOM-DUPLICATE-XREF`; the first is kept). A family is the first `HUSB` and the first `WIFE`; another `HUSB` or
 `WIFE` line is set aside (`W-GEDCOM-EXTRA-PARTNER`). A person listed as `CHIL` of two families with no `FAMC` is
-linked to the first (`W-CHIL-CONFLICT`). The import refuses a family.yml that already has people or cannot be read.
-Export writes GEDCOM 5.5.1 (UTF-8); each distinct `cite` text becomes one `SOUR` record.
+linked to the first (`W-CHIL-CONFLICT`). The import refuses a family.yml that already has people or cannot be read,
+and a sources.yml that already has sources.
+Export writes GEDCOM 5.5.1 (UTF-8).
+
+### 9.1 Sources, citations and media
+
+**Import.** A level-0 `SOUR` record becomes a source in `sources.yml` unless it is title-only: it has nothing but a
+`TITL` (or, failing that, an `ABBR` or `TEXT`) and no `SOUR` pointer to it carries a `PAGE`, `NOTE` or `OBJE`. A
+title-only record is a plain-text `cite` of its title, as is an inline `SOUR` text. A source's id is the slug of its
+title (the slug of its xref when it has none), numbered `-2`, `-3` when taken; `refs: {gedcom: ...}` keeps the xref.
+`TITL`, `AUTH`, `PUBL`, `NOTE`, `REPO` (the `NAME` of the record it points at) and `OBJE` become `title`, `author`,
+`publication`, `note`, `repository` and `files` or `links`. A pointer on a fact becomes a citation mapping, with its
+`PAGE` as `page`, its `NOTE` as `note` and its `OBJE` as `media`. `OBJE` under an `INDI`, a `FAM` (the couple's
+`media`) or an event becomes `media`; a level-0 `OBJE` is resolved by its pointer. A `FILE` that is a web address
+becomes a `url`, any other `FILE` a `file`, kept as written and not copied (so `check` reports `W-MEDIA-MISSING`
+until the file is in `media/`); `TITL` becomes `title`, and `FORM` is dropped. A source no fact cites is not
+imported. A `site.yml` is set to `schema_version: 4` when anything imported needs it.
+
+Lines that cannot be mapped are set aside. Those under a person's records go to `archive/gedcom-extra.yml` as
+before; those under a citation stay with that fact, tied to `SOUR @id@` where `id` is the source's new id. Those
+under a level-0 `SOUR` record go to `archive/gedcom-extra-sources.yml`, keyed by source id (a separate file because
+a source id may equal a person id). Nothing reads either file.
+
+**Export.** Each source that a citation names is written as one `SOUR` record (`TITL`, `AUTH`, `PUBL`, `REPO`, `NOTE`,
+one `OBJE` for each file and link), with one `REPO` record for each distinct `repository` text. A citation mapping
+is a `SOUR` pointer with `PAGE`, `NOTE` and `OBJE` under it. Each distinct plain-text `cite` is one `SOUR` record
+holding only a `TITL`, as before; plain-text records are numbered first, then sources by id. `media` is written as
+`OBJE` with a `FILE`, under it a `FORM` (the extension; `jpg` and `tif` as GEDCOM 5.5.1 spells them, none for a web
+address or a file with no extension) and a `TITL`. `publish` is ignored. Without `--include-living`, a living
+person's citations and media are not written, and a source no remaining citation names is left out (a source that
+nothing cites at all is also left out). The lines kept in the two extra files are written back under the matching
+record, with `SOUR @id@` pointing at that source's record again; a source that is only a title and is cited without
+a page, note or media is written as a title-only record and so returns as a plain-text `cite`.
