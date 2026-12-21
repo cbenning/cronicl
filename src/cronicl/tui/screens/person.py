@@ -11,7 +11,7 @@ from textual.widgets.option_list import Option
 
 from ...core.relations import all_children, all_parents
 from ..session import Unreadable
-from ...core.recordedit import EditRefused, add_couple_event, couple_key, list_add, record_data, record_text, remove, set_value
+from ...core.recordedit import EditRefused, add_couple_event, couple_key, list_add, list_add_in_vital, record_data, record_text, remove, set_value
 from ..recordview import Row, build
 from ..widgets import fit, room
 from .editors import ChoiceEditor, PeoplePicker, TextEditor, ancestors, editor_for
@@ -413,6 +413,8 @@ class PersonScreen(Screen):
                 self._stage(source, lambda t: list_add(t, (key, field.path), value), (key, field.path, 0))
             elif field.path == "name.also":
                 self._stage(source, lambda t: list_add(t, (key, "name", "also"), value))
+            elif field.path.endswith("media"):  # media is always a list, even with one entry
+                self._stage(source, lambda t: list_add_in_vital(t, path, value))
             else:
                 self._stage(source, lambda t: set_value(t, path, value), path)
 

@@ -22,8 +22,9 @@ _MEDIA_ENTRY = {
     ],
     "description": "a path under media/, a web address, or a mapping with exactly one of file or url (and title, publish)",
 }
-_MEDIA = {"oneOf": [{"type": "null"}, {"type": "array", "items": _MEDIA_ENTRY}]}
-_CITATION = _object({"source": _TEXT, "page": _TEXT, "note": _TEXT, "media": _MEDIA}, required=["source"])
+_EMPTY = {"type": "string", "maxLength": 0}  # a key left blank reads as absent
+_MEDIA = {"oneOf": [{"type": "null"}, _EMPTY, {"type": "array", "items": _MEDIA_ENTRY}]}
+_CITATION = _object({"source": {**_TEXT, "minLength": 1}, "page": _TEXT, "note": _TEXT, "media": _MEDIA}, required=["source"])
 _CITE = {
     "oneOf": [_TEXT, _CITATION, {"type": "array", "items": {"oneOf": [_TEXT, _CITATION]}}],
     "description": "text, a citation of a source in sources.yml, or a list of both",
@@ -112,7 +113,7 @@ SOURCES_SCHEMA = {
         "source": {
             "oneOf": [
                 {"type": "null"},
-                {"type": "string", "maxLength": 0},
+                _EMPTY,
                 _object(
                     {
                         "title": _TEXT,
@@ -123,7 +124,7 @@ SOURCES_SCHEMA = {
                         "files": _MEDIA,
                         "links": _MEDIA,
                         "publish": _TEXT,
-                        "refs": _object({"gedcom": _TEXT}),
+                        "refs": {"oneOf": [{"type": "null"}, _EMPTY, _object({"gedcom": _TEXT})]},
                     }
                 ),
             ]

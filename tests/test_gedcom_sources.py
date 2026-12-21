@@ -181,3 +181,41 @@ def test_a_newer_schema_version_is_left_alone(tmp_path):
     (tmp_path / "site.yml").write_text("schema_version: 5\n")
     run(tmp_path, CENSUS, ADA)
     assert (tmp_path / "site.yml").read_text() == "schema_version: 5\n"
+
+
+def test_import_refuses_a_sources_yml_whose_entry_was_rejected(tmp_path):
+    (tmp_path / "sources.yml").write_text("census: [my notes about the census]\n")
+    data = gedcom(CENSUS, ADA)
+    nodes, _ = parse_nodes(decode_gedcom(data))
+    with pytest.raises(ImportRefused, match="sources.yml"):
+        write_import_family(import_nodes(nodes), tmp_path, data, "in.ged")
+    assert (tmp_path / "sources.yml").read_text() == "census: [my notes about the census]\n"
+
+
+COUPLE = (
+    "0 @I1@ INDI\n1 NAME A /X/\n1 FAMS @F1@\n0 @I2@ INDI\n1 NAME B /Y/\n1 FAMS @F1@\n"
+    "0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n1 MARR\n2 DATE 1900\n"
+    "1 DIV\n2 DATE 1910\n2 SOUR @S1@\n3 PAGE decree 4\n2 OBJE\n3 FILE scans/decree.jpg\n"
+    "0 @S1@ SOUR\n1 TITL Decree\n1 AUTH Court\n"
+)
+
+
+def test_a_divorce_keeps_its_own_citation_and_media(tmp_path):
+    _, tree, _ = run(tmp_path, COUPLE)
+    ended = tree.people["x-a"].partnerships[0]
+    assert ended.end == "1910" and not ended.citations and not ended.media
+    assert [(c.source, c.page) for c in ended.end_citations] == [("decree", "decree 4")]
+    assert [m.file for m in ended.end_media] == ["scans/decree.jpg"]
+    assert (tmp_path / "archive" / "gedcom-extra.yml").exists() is False
+
+
+def test_a_divorce_citation_and_media_survive_export(tmp_path):
+    from cronicl.core.gedcom_export import export_gedcom
+
+    _, tree, _ = run(tmp_path, COUPLE)
+    text, _ = export_gedcom(tree, include_living=True)
+    lines = text.splitlines()
+    at = lines.index("1 DIV")
+    assert lines[at:at + 3] == ["1 DIV", "2 DATE 1910", "2 SOUR @S1@"] and "3 PAGE decree 4" in lines[at:]
+    assert any(line.endswith("scans/decree.jpg") for line in lines[at:])
+    assert "1 MARR" in lines and lines[lines.index("1 MARR") + 1] == "2 DATE 1900"

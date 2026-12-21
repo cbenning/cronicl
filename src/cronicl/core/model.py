@@ -30,6 +30,8 @@ class Partnership:
     cite: list[str] = field(default_factory=list)  # display text of each citation
     citations: list[Citation] = field(default_factory=list)
     media: list[MediaRef] = field(default_factory=list)
+    end_citations: list[Citation] = field(default_factory=list)  # what the ending (divorce, separation ...) cites and attaches
+    end_media: list[MediaRef] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
 

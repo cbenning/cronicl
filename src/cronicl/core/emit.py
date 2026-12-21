@@ -348,7 +348,7 @@ def partnership_events(partnerships) -> list[dict]:
             {"type": kind, "date": to_modern(p.start), "place": p.place, "note": p.note, "cite": cite_spec(p.citations, p.cite), "media": p.media}
         )
         if p.end is not None:
-            events.append({"type": p.end_reason or "end", "date": to_modern(p.end)})
+            events.append({"type": p.end_reason or "end", "date": to_modern(p.end), "cite": cite_spec(p.end_citations, []), "media": p.end_media})
     return events
 
 

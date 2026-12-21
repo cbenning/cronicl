@@ -10,7 +10,7 @@ from .dates import from_gedcom, gedcom_date_phrase
 from .issues import Issue
 from .model import Event, LifeEvent, Partnership, Person
 from .slug import natural_key, person_slug, slugify, unique_id
-from .sources import Citation, MediaRef, Source, is_url
+from .sources import Citation, MediaRef, Source, is_url, sources_broken
 from .store import load_tree
 from .textvalues import normal_type
 
@@ -467,12 +467,25 @@ def _asserts_event(node: Node) -> bool:
     return any(child.tag in ("DATE", "PLAC") and child.value.strip() for child in node.children)
 
 
-def _end_date(node: Node, label: str, owner: str, extra: list[Node], issues: list[Issue]) -> str:
-    """DIV/ANUL: the DATE becomes the partnership `end` (or "unknown"); PLAC and anything else is kept as passthrough."""
+def _end_date(node: Node, label: str, owner: str, extra: list[Node], issues: list[Issue], sources: Sources | None = None) -> Event:
+    """DIV/ANUL: the DATE becomes the partnership `end` (or "unknown"), its SOUR and OBJE lines its citations and media;
+    PLAC and anything else is kept as passthrough."""
     date = None
+    citations: list[Citation] = []
+    media: list[MediaRef] = []
     leftovers: list[Node] = []
     for child in node.children:
-        if child.tag == "DATE" and date is None:
+        if child.tag == "SOUR" and sources is not None and (found := sources.cite(child)):
+            citation, rest = found
+            citations.append(citation)
+            if rest:
+                leftovers.append(Node(child.level, "SOUR", f"@{citation.source}@" if citation.source else citation.text, None, rest))
+        elif child.tag == "OBJE" and sources is not None:
+            refs, rest = sources.media(child)
+            media += refs
+            if rest:
+                leftovers.append(rest)
+        elif child.tag == "DATE" and date is None:
             value, ok = from_gedcom(child.value)
             date = value or None
             if value and not ok:
@@ -483,7 +496,7 @@ def _end_date(node: Node, label: str, owner: str, extra: list[Node], issues: lis
             leftovers.append(child)
     if leftovers:
         extra.append(Node(node.level, node.tag, "", None, leftovers))
-    return date or "unknown"
+    return Event(date=date or "unknown", citations=citations, media=media)
 
 
 def _unconverted(value: str) -> str:
@@ -532,7 +545,8 @@ def _fam_partnerships(rel: dict, other: str) -> list[Partnership]:
         engagement = Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"),
                                 cite=list(engaged.extra.get("cite", [])), citations=engaged.citations, media=engaged.media)
         if "begin" not in rel and "end" in rel:  # a broken engagement: the ending is the engagement's, and nothing followed it
-            engagement.end_reason, engagement.end = rel["end"]
+            engagement.end_reason, ended = rel["end"]
+            engagement.end, engagement.end_citations, engagement.end_media = ended.date, ended.citations, ended.media
             return [engagement]
         out.append(engagement)
     if "begin" in rel or "end" in rel:
@@ -545,7 +559,7 @@ def _fam_partnerships(rel: dict, other: str) -> list[Partnership]:
             entry.note, entry.cite = start.extra.get("note"), list(start.extra.get("cite", []))
             entry.citations, entry.media = start.citations, start.media
         if "end" in rel:
-            entry.end, entry.end_reason = end, reason
+            entry.end, entry.end_reason, entry.end_citations, entry.end_media = end.date, reason, end.citations, end.media
         out.append(entry)
     return out
 
@@ -861,7 +875,7 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
                     kind = _FAM_BEGIN[tag]
                     rel["begin"] = (kind, _map_typed(found, extra, _event, kind, xref, extra, issues, sources))
                 elif tag in _FAM_END:
-                    rel["end"] = (_FAM_END[tag], _map_typed(found, extra, _end_date, _FAM_END[tag] or "end", xref, extra, issues))
+                    rel["end"] = (_FAM_END[tag], _map_typed(found, extra, _end_date, _FAM_END[tag] or "end", xref, extra, issues, sources))
                 elif "end" in rel and "begin" not in rel and rel["end"][0] in ("divorce", "annulment"):
                     extra.append(found)  # ENGA beside a lone divorce or annulment: that ending is of a marriage
                 else:
@@ -1000,7 +1014,7 @@ def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str |
         return "the family already has people; import into an empty family (re-import is not supported)"
     if existing.sources:
         return "sources.yml already has sources; import into an empty family (re-import is not supported)"
-    if any(i.code in ("E-BAD-SOURCES", "E-SOURCE-KEY") for i in load_issues):
+    if sources_broken(load_issues):
         return "sources.yml cannot be read in full; fix it or move it away first"
     broken = next((i for i in load_issues if i.code == "E-BAD-FAMILY"), None)
     if broken is not None:  # an unreadable family.yml reads as empty; appending to it would bury the problem

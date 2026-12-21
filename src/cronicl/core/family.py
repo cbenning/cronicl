@@ -255,9 +255,8 @@ def partnerships_from_events(entries, other: str, details=None) -> list[Partners
         target.end_reason = kind if kind in ("divorce", "annulment", "separation") else None
         target.place = target.place or (None if target.start else _text(entry.get("place")))
         target.note = target.note or _text(entry.get("note"))
-        if not target.citations:
-            target.citations, target.cite = citations, [c.text for c in citations]
-        target.media = target.media + media
+        target.end_citations += citations
+        target.end_media += media
         separated = target if kind == "separation" else None
     return partnerships
 

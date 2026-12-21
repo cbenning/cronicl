@@ -165,3 +165,13 @@ def test_init_writes_the_schema_and_the_editor_hint(tmp_path, write):
     from cronicl.checks import check_all
 
     assert [i for i in check_all(*load_tree(fresh)) if i.severity in ("error", "warning")] == []
+
+
+@pytest.mark.parametrize("text", ["a:\n  files: ''\n  links: ''\n  refs: ''\n", "a:\n  refs:\n  files:\n"])
+def test_the_sources_schema_accepts_blank_keys_as_the_loader_does(text):
+    assert validate(plain(load_text(text).data), SOURCES_SCHEMA) == []
+
+
+def test_the_family_schema_takes_a_blank_media():
+    blank = "a:\n  name: {given: A}\n  media: ''\n  birth: {cite: {source: x, media: ''}}\n"
+    assert validate(plain(load_text(blank).data), FAMILY_SCHEMA) == []

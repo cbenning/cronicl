@@ -230,7 +230,7 @@ class _Export:
             for e in person.events:
                 found.update(self.cite_key(c) for c in _citations(e.citations, e.cite))
         for entry in fam_entries:
-            found.update(self.cite_key(c) for c in _citations(entry.citations, entry.cite))
+            found.update(self.cite_key(c) for c in [*_citations(entry.citations, entry.cite), *entry.end_citations])
         for entry in extras:
             found.update(self.cite_key(c) for c in self.raw_citations(entry))
         for number, key in enumerate(sorted(found, key=lambda key: (key[0] == "source", key[1])), start=1):
@@ -512,8 +512,7 @@ class _Export:
             else:
                 w.line(1, "EVEN")
                 w.line(2, "TYPE", p.end_reason or "end")
-            if end_date:
-                w.line(2, "DATE", end_date)
+            self.fact_tail(2, date_text=end_date, cites=_citations(p.end_citations, []), media=p.end_media)
 
 
 def _engaged_then_married(partnerships: list) -> list[list]:

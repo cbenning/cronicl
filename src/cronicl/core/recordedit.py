@@ -584,6 +584,24 @@ def list_add(text: str, path: tuple, item) -> str:
         return rewrite_record(text, fallback.record, data)
 
 
+def list_add_in_vital(text: str, path: tuple, item) -> str:
+    """`list_add` for a list in `birth` or `death`, which may be missing or a bare date: the mapping is made first."""
+    try:
+        return list_add(text, path, item)
+    except EditRefused:
+        if len(path) != 3 or path[1] not in ("birth", "death"):
+            raise
+        data = record_data(text, path[0])
+        vital = data.get(path[1])
+        if vital is not None and not isinstance(vital, dict):
+            vital = {"date": vital}
+        vital = data[path[1]] = vital or {}
+        if not isinstance(vital.setdefault(path[2], []), list):
+            raise
+        vital[path[2]].append(item)
+        return rewrite_record(text, path[0], data)
+
+
 def _list_add(text: str, path: tuple, item) -> str:
     bom, body = split_bom(text)
     root = mapping_root(body)
