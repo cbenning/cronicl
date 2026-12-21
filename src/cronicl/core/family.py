@@ -255,8 +255,10 @@ def partnerships_from_events(entries, other: str, details=None) -> list[Partners
         target.end_reason = kind if kind in ("divorce", "annulment", "separation") else None
         target.place = target.place or (None if target.start else _text(entry.get("place")))
         target.note = target.note or _text(entry.get("note"))
-        target.end_citations += citations
-        target.end_media += media
+        if target is separated:  # the final ending speaks for itself: the separation's evidence is not copied onto it
+            target.end_citations, target.end_media = citations, media
+        else:
+            target.end_citations, target.end_media = target.end_citations + citations, target.end_media + media
         separated = target if kind == "separation" else None
     return partnerships
 

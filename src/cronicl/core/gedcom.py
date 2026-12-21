@@ -982,7 +982,10 @@ def _has_media(result: ImportResult) -> bool:
     """True when anything imported carries `media:`, a shape that needs schema_version 4."""
     for person in result.people:
         facts = [*person.events, *person.partnerships, person.birth, person.death]
-        if person.media or any(person.couple_media.values()) or any(fact.media for fact in facts if fact is not None):
+        if (
+            person.media or any(person.couple_media.values()) or any(fact.media for fact in facts if fact is not None)
+            or any(p.end_media for p in person.partnerships)
+        ):
             return True
     return False
 

@@ -219,3 +219,23 @@ def test_a_divorce_citation_and_media_survive_export(tmp_path):
     assert lines[at:at + 3] == ["1 DIV", "2 DATE 1910", "2 SOUR @S1@"] and "3 PAGE decree 4" in lines[at:]
     assert any(line.endswith("scans/decree.jpg") for line in lines[at:])
     assert "1 MARR" in lines and lines[lines.index("1 MARR") + 1] == "2 DATE 1900"
+
+
+def test_media_only_on_a_divorce_still_sets_schema_version_4(tmp_path):
+    (tmp_path / "site.yml").write_text("schema_version: 3\n")
+    ged = COUPLE.replace("2 SOUR @S1@\n3 PAGE decree 4\n", "").replace("scans/decree.jpg", "https://example.org/d.jpg")
+    _, tree, issues = run(tmp_path, ged)
+    assert tree.schema_version == 4 and not [i for i in issues if i.code == "E-NEEDS-SCHEMA-4"]
+
+
+def test_a_divorce_after_a_separation_keeps_only_its_own_evidence(tmp_path):
+    from cronicl.core.family import read_family_texts
+
+    text = (
+        "a: {name: {given: A}}\nb: {name: {given: B}}\na + b:\n  events:\n    - {type: marriage, date: 1920}\n"
+        "    - {type: separation, date: 1925, cite: Court book, media: [s.jpg]}\n"
+        "    - {type: divorce, date: 1930, cite: Court book, media: [d.jpg]}\n"
+    )
+    people, _ = read_family_texts({"family.yml": text}, tmp_path, {})
+    ended = next(p for person in people for p in person.partnerships)
+    assert [c.text for c in ended.end_citations] == ["Court book"] and [m.file for m in ended.end_media] == ["d.jpg"]
