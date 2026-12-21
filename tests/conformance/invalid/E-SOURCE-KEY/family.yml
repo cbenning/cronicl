@@ -1,0 +1,4 @@
+# expect: E-SOURCE-KEY@sources.yml:3
+ada:
+  name: {given: Ada}
+  birth: {cite: {source: good}}

@@ -1,0 +1,3 @@
+# expect: E-BAD-SOURCES@sources.yml:1
+ada:
+  name: {given: Ada}

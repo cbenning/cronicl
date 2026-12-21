@@ -1,0 +1,15 @@
+ada:
+  name: {given: Ada}
+  birth:
+    date: 1815
+    cite:
+      - {source: census, page: folio 12, note: faint, media: ["https://example.org/page12"]}
+      - Parish register
+  events:
+    - {type: residence, place: Ockham, cite: census}
+    - {type: occupation, value: Mathematician, cite: [Letters, {source: census}]}
+bob: {name: {given: Bob}}
+ada + bob:
+  events:
+    - {type: marriage, date: 1835, cite: {source: census, page: 3}}
+    - {type: census, cite: {source: census}}

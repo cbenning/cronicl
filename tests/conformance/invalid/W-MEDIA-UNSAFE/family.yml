@@ -1,0 +1,5 @@
+# expect: W-MEDIA-UNSAFE@5
+ada:
+  name: {given: Ada}
+  media:
+    - ../secret.pdf

@@ -1,0 +1,6 @@
+ada:
+  name: {given: Ada, surname: Lovelace}
+  birth:
+    date: 1815-12-10
+    cite: {source: parish-st-george, page: entry 214}
+  death: {date: 1852-11-27, cite: {source: death-cert-ada}}

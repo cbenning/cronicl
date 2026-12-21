@@ -22,7 +22,8 @@ The key words MUST, SHOULD and MAY are used as in RFC 2119.
 ```
 site.yml        settings for the generated site (schema_version: 3)
 family.yml      every person and couple
-media/          portraits, named by `portrait:`
+sources.yml     optional: the sources that facts cite (format version 4)
+media/          portraits, named by `portrait:`; files named by `media:` and by sources
 archive/        original .ged files; material set aside by import
 ```
 
@@ -32,8 +33,10 @@ a record's id MUST be unique across them. Only the `.yml` files directly in `fam
 subfolder there is not read and is reported, so that a branch is never lost without a word. A file whose name starts
 with a dot (a macOS `._family.yml` resource fork, an editor's hidden copy) is not read and is not reported.
 
-`family.yml` carries no version marker. The format version is the `schema_version` in `site.yml`: `3` is the only
-value in use.
+`family.yml` carries no version marker. The format version is the `schema_version` in `site.yml`: `3` and `4` are in
+use. Version 4 adds `sources.yml`, citation mappings in `cite` and `media:` lists (section 4.8 to 4.10). Version 3
+means exactly the rules without them: in a version-3 folder (or one with no `schema_version`) a reader reports each use
+of a version-4 shape as `E-NEEDS-SCHEMA-4`, and an older reader that accepts only 3 stops at `site.yml`.
 
 ## 3. Reading the file
 
@@ -131,7 +134,8 @@ A dated fact is a mapping with any of:
 | `date` | when (see section 5) |
 | `place` | where, as text (`Ockham, Surrey`); the last comma-separated part is the country or region used for grouping |
 | `note` | a remark shown with the fact |
-| `cite` | where the fact comes from: one text, or a list of texts. Plain text, never markup |
+| `cite` | where the fact comes from: one text, or a list of texts. Plain text, never markup. In version 4 an item may also be a citation of a source (section 4.9) |
+| `media` | version 4: files and links for this fact (section 4.10) |
 
 For `birth` and `death`, when the date is all there is, the date alone is enough: `birth: 1820` means
 `birth: {date: 1820}`. A date of `unknown` means "it happened, the date is not known": `death: unknown` marks a
@@ -148,6 +152,7 @@ person as dead without a date. A fact left blank (`death:` with nothing after it
 | `adoptive-parents` | list of at most two person ids | the parents who adopted the person. A third is reported (`W-TOO-MANY-ADOPTIVE-PARENTS`) and ignored; the same id twice is reported. Either list may be absent: birth parents who are not known are left out, not invented. The adoption itself is an `events` entry of type `adoption`, whose `date` is optional. A reader that draws one set of parents per person SHOULD use `adoptive-parents` when it has any, and `parents` otherwise |
 | `events` | list of mappings | see 4.6 |
 | `portrait` | text | a path under `media/` |
+| `media` | list | version 4: files and links for the person (section 4.10) |
 | `living` | `true` | only to say someone is alive when their dates suggest otherwise (`yes`, `on` and `1` are read as `true`, in any case; any other value is reported and ignored). To say someone is dead, use `death`. `living: true` next to a `death` is reported, and the person is treated as living |
 | `refs` | mapping | ids in other systems: `gedcom` (the record's id in an imported file), `gallery` (the person's id in a photo gallery) |
 | `bio` | text | the biography, as markdown |
@@ -161,6 +166,7 @@ Only the key is required. A person with no name is reported, unless they are som
 |---|---|---|
 | `events` | list of mappings | what happened to the couple. Any `type` is allowed. `marriage`, `divorce`, `engagement`, `civil-union`, `partnership`, `separation`, `annulment` and `end` have a meaning (below); other types, such as `residence` or `census`, are kept as written. cronicl does not show them on the site yet, and writes them to GEDCOM as `EVEN`. A type that looks like a misspelling of one of the eight (`wedding`, `divorced`, `marraige`) is reported, because it would otherwise silently begin or end nothing |
 | `note` | text | a remark about the couple; the site does not publish it (nor an event's `note` in this record) |
+| `media` | list | version 4: files and links for the couple, such as a wedding photo (section 4.10) |
 | `x-...` | anything | the owner's own keys |
 
 A couple record is needed only when there is something to say. Two people who share a child are the child's
@@ -192,7 +198,7 @@ The finer points, so that two implementations agree:
 
 ### 4.6 Events
 
-`events:` is a list of mappings. Each has a `type` and any of `date`, `place`, `note`, `cite` and `value`.
+`events:` is a list of mappings. Each has a `type` and any of `date`, `place`, `note`, `cite`, `media` and `value`.
 
 - `type` is a slug such as `occupation`, `residence`, `burial`, `immigration`. Hyphens read as spaces. Any slug is
   allowed; readers show unknown types as written.
@@ -201,8 +207,8 @@ The finer points, so that two implementations agree:
   `cremation`, or couple-only types (`marriage`, `divorce`, `engagement`, `civil-union`, `partnership`, `separation`,
   `annulment`, `end`), which belong in the couple's record. A checker reports each of these; nothing is dropped.
 - `type` is required, on a couple's events as well as a person's.
-- Where text is expected (`type`, `date`, `place`, `value`, `note`, and `cite` as text or a list of text) a list or
-  mapping is an error. The same holds for every text field of a person record: `name` parts, `sex`, `portrait`,
+- Where text is expected (`type`, `date`, `place`, `value`, `note`) a list or mapping is an error. `cite` is text, a
+  citation mapping or a list of both (section 4.9). The same holds for every text field of a person record: `name` parts, `sex`, `portrait`,
   `bio`, `refs` values and the dated-fact keys.
 
 ### 4.7 Living and deceased
@@ -218,6 +224,65 @@ year is less than the cutoff ago. The cutoff is 100 years, or `privacy.cutoff_ye
 a qualified birth date counts as the **latest** year it allows (`BET 1920 AND 1950` is 1950; `ABT` and `BEF` use their
 year), and `AFT` gives no usable year, so an uncertain date can never make a living person look dead. An old ancestor with a birth date and no `death` is
 deceased once the cutoff has passed; one with no birth date is living until `death: unknown` is added.
+
+### 4.8 Sources (version 4)
+
+`sources.yml` is optional; without it there are no sources. Every top-level key is a source id, under the rules of
+section 4.2. A source is a document written once and cited by id from any number of facts.
+
+| Key | Shape | Notes |
+|---|---|---|
+| `title` | text | what the source is. A source without one is reported (`W-SOURCE-NO-TITLE`) and shown by its id |
+| `author`, `publication` | text | who made it; where it was published, or an archive reference |
+| `repository` | text | where it is kept |
+| `note` | text | a remark; a site does not publish it |
+| `files` | list | media entries (section 4.10): the document's own files |
+| `links` | list | media entries: where the document is online |
+| `publish` | `true` or `false` | whether a site may publish this source's files and links; absent means follow the site's setting |
+| `refs` | mapping | `gedcom`: the record's id in an imported file |
+| `x-...` | anything | the owner's own keys |
+
+```yaml
+census-1851-ockham:
+  title: 1851 Census, Ockham, Surrey
+  repository: The National Archives
+  publication: HO 107/1604
+  files: [sources/census-1851-ockham.pdf]
+  links: ["https://www.familysearch.org/ark:/61903/1:1:XXXX"]
+```
+
+A source id is also free to be a person id: the two are separate namespaces.
+
+### 4.9 Citations (version 4)
+
+`cite` accepts text (as in version 3), a citation mapping, or a list mixing both:
+
+```yaml
+birth:
+  date: 1815-12-10
+  cite:
+    - {source: census-1851-ockham, page: folio 12}
+    - Parish register, St George Hanover Square
+```
+
+A citation mapping has `source` (required: the id of a source in `sources.yml`) and optionally `page` (where in the
+source), `note` (a remark about this use; a site does not publish it) and `media` (media entries for this one use). A
+mapping with no usable `source` is `E-RECORD-SHAPE`; a `source` that is not in `sources.yml` is `E-DANGLING-SOURCE`.
+What a reader shows for a citation is its text, or its source's title (the source id when there is none).
+
+### 4.10 Media (version 4)
+
+`media:` is a list on a person record, a couple record, a `birth` or `death` mapping and any event. So are a source's
+`files` and `links`. An entry is either text or a mapping:
+
+- Text is a web address when it starts with `http://` or `https://`, and otherwise a path under `media/`.
+- A mapping has exactly one of `file` (a path under `media/`) or `url`, and optionally `title` and `publish`
+  (`true` or `false`; absent means follow the source's or the site's setting).
+
+A path follows the portrait rules: relative, forward slashes, no `..`, and its real path stays inside `media/`
+(`W-MEDIA-UNSAFE` otherwise). Unlike a portrait, a media file may be of any type and size, though a file over 20 MB
+is reported (`W-MEDIA-LARGE`). A file that is not there is `W-MEDIA-MISSING`; a link that is not an http or https
+address is `W-MEDIA-BAD-URL`.
 
 ## 5. Dates
 
@@ -286,6 +351,17 @@ married to a woman and later to her daughter, can conflict too).
 | `W-CHILD-AFTER-PARENT-DEATH` | warning | a child born more than a year after a parent died |
 | `W-TOO-MANY-PARENTS` | warning | more than two parents |
 | `W-TOO-MANY-ADOPTIVE-PARENTS` | warning | more than two adoptive parents |
+| `E-NEEDS-SCHEMA-4` | error | `sources.yml`, a citation mapping or a `media:` key in a folder whose `site.yml` does not say `schema_version: 4`; one for each use |
+| `E-BAD-SOURCES` | error | `sources.yml` cannot be parsed, or is not a mapping |
+| `E-SOURCE-KEY` | error | a key of `sources.yml` is not a valid id |
+| `E-SOURCE-SHAPE` | error | a source is not a mapping, or one of its fields has the wrong shape |
+| `E-DANGLING-SOURCE` | error | a citation names a source that is not in `sources.yml` |
+| `W-SOURCE-NO-TITLE` | warning | a source with no `title` |
+| `W-SOURCE-UNUSED` | warning | a source that nothing cites |
+| `W-MEDIA-MISSING` | warning | a media file that is not under `media/` |
+| `W-MEDIA-UNSAFE` | warning | a media path that is absolute, uses `..` or leaves `media/` |
+| `W-MEDIA-LARGE` | warning | a media file over 20 MB |
+| `W-MEDIA-BAD-URL` | warning | a media `url` that is not an http or https address with a host |
 
 ## 7. Your own keys
 
@@ -300,7 +376,11 @@ is `x-notes`, so keep your own notes inside a record.
 - `tests/conformance/invalid/*.yml`: the first line is `# expect: CODE@LINE[, CODE@LINE ...]`; exactly that set of
   (code, line) pairs MUST be reported. An optional second line `# schema: rejects` says the JSON Schema rejects the
   file too.
-- `cronicl schema` prints the JSON Schema for `family.yml`. Editors with YAML support use it to underline unknown
+- A case that needs more than one file is a folder in `valid/` or `invalid/` holding `family.yml`, and optionally
+  `sources.yml` and `site.yml` (default `schema_version: 4`). In `invalid/` the `# expect:` line is the first line of its
+  `family.yml`, and an item may name the file: `CODE@sources.yml:LINE`. `sources.yml` MUST also validate against
+  `cronicl schema sources`.
+- `cronicl schema` prints the JSON Schema for `family.yml`, and `cronicl schema sources` the one for `sources.yml`. Editors with YAML support use it to underline unknown
   keys and bad values as they are typed (`# yaml-language-server: $schema=family.schema.json` on the first line).
 
 ## 9. GEDCOM

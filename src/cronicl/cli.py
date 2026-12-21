@@ -25,7 +25,7 @@ from .core.living import is_living
 from .site.settings import privacy_settings
 from .core.relations import build_relations
 from .site.render import OutputRefused, build_site, clears, dumps
-from .core.schema import FAMILY_SCHEMA
+from .core.schema import FAMILY_SCHEMA, SOURCES_SCHEMA
 from .core.search import search_people
 from .core.store import load_tree
 
@@ -398,7 +398,7 @@ def cmd_search(args) -> int:
 
 
 def cmd_schema(args) -> int:
-    print(dumps(FAMILY_SCHEMA), end="")
+    print(dumps(SOURCES_SCHEMA if args.which == "sources" else FAMILY_SCHEMA), end="")
     return 0
 
 
@@ -506,7 +506,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ignore-errors", action="store_true")
     p.set_defaults(func=cmd_serve)
 
-    p = sub.add_parser("schema", help="print the JSON Schema for family.yml")
+    p = sub.add_parser("schema", help="print the JSON Schema for family.yml (or for sources.yml)")
+    p.add_argument("which", nargs="?", choices=("family", "sources"), default="family", help="which file's schema (default: family)")
     p.set_defaults(func=cmd_schema)
     return parser
 

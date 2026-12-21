@@ -15,12 +15,25 @@ def _object(properties: dict, required: list | None = None) -> dict:
     return out
 
 
+_MEDIA_ENTRY = {
+    "oneOf": [
+        _TEXT,
+        {**_object({"file": _TEXT, "url": _TEXT, "title": _TEXT, "publish": _TEXT}), "oneOf": [{"required": ["file"]}, {"required": ["url"]}]},
+    ],
+    "description": "a path under media/, a web address, or a mapping with exactly one of file or url (and title, publish)",
+}
+_MEDIA = {"oneOf": [{"type": "null"}, {"type": "array", "items": _MEDIA_ENTRY}]}
+_CITATION = _object({"source": _TEXT, "page": _TEXT, "note": _TEXT, "media": _MEDIA}, required=["source"])
+_CITE = {
+    "oneOf": [_TEXT, _CITATION, {"type": "array", "items": {"oneOf": [_TEXT, _CITATION]}}],
+    "description": "text, a citation of a source in sources.yml, or a list of both",
+}
 _FACT = {
     "oneOf": [
         _TEXT,
-        _object({"date": _TEXT, "place": _TEXT, "note": _TEXT, "cite": {"oneOf": [_TEXT, {"type": "array", "items": _TEXT}]}}),
+        _object({"date": _TEXT, "place": _TEXT, "note": _TEXT, "cite": _CITE, "media": _MEDIA}),
     ],
-    "description": "a date, or a mapping with date, place, note and cite",
+    "description": "a date, or a mapping with date, place, note, cite and media",
 }
 _EVENT = _object(
     {
@@ -29,7 +42,8 @@ _EVENT = _object(
         "place": _TEXT,
         "value": _TEXT,
         "note": _TEXT,
-        "cite": {"oneOf": [_TEXT, {"type": "array", "items": _TEXT}]},
+        "cite": _CITE,
+        "media": _MEDIA,
     },
     required=["type"],
 )
@@ -68,6 +82,7 @@ FAMILY_SCHEMA = {
                         "adoptive-parents": {"oneOf": [{"type": "null"}, {"type": "array", "items": _TEXT, "maxItems": 2}]},
                         "events": {"oneOf": [{"type": "null"}, {"type": "array", "items": _EVENT}]},
                         "portrait": _TEXT,
+                        "media": _MEDIA,
                         "living": _TEXT,
                         "refs": _object({"gedcom": _TEXT, "gallery": _TEXT}),
                         "bio": _TEXT,
@@ -79,8 +94,39 @@ FAMILY_SCHEMA = {
             "oneOf": [
                 {"type": "null"},
                 {"type": "string", "maxLength": 0},
-                _object({"events": {"oneOf": [{"type": "null"}, {"type": "array", "items": _EVENT}]}, "note": _TEXT}),
+                _object({"events": {"oneOf": [{"type": "null"}, {"type": "array", "items": _EVENT}]}, "note": _TEXT, "media": _MEDIA}),
             ]
         },
+    },
+}
+
+
+SOURCES_SCHEMA = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "cronicl sources.yml",
+    "description": "Every top-level key is a source id; a fact cites it with `cite: {source: id}` in family.yml.",
+    "type": "object",
+    "patternProperties": {"^(?=.{1,64}$)[a-z0-9]+(-[a-z0-9]+)*$": {"$ref": "#/$defs/source"}},
+    "additionalProperties": False,
+    "$defs": {
+        "source": {
+            "oneOf": [
+                {"type": "null"},
+                {"type": "string", "maxLength": 0},
+                _object(
+                    {
+                        "title": _TEXT,
+                        "author": _TEXT,
+                        "publication": _TEXT,
+                        "repository": _TEXT,
+                        "note": _TEXT,
+                        "files": _MEDIA,
+                        "links": _MEDIA,
+                        "publish": _TEXT,
+                        "refs": _object({"gedcom": _TEXT}),
+                    }
+                ),
+            ]
+        }
     },
 }

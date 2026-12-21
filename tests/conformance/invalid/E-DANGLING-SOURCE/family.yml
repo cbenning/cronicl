@@ -1,0 +1,5 @@
+# expect: E-DANGLING-SOURCE@5
+ada:
+  name: {given: Ada}
+  birth:
+    cite: {source: ghost}

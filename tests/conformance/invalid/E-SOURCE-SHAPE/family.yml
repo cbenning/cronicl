@@ -1,0 +1,4 @@
+# expect: E-SOURCE-SHAPE@sources.yml:2
+ada:
+  name: {given: Ada}
+  birth: {cite: {source: good}}
