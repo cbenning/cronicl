@@ -172,6 +172,19 @@ def _lines(nodes: list[Node]) -> str | None:
     return "\n".join(out) or None
 
 
+def _moved(node: Node, level: int, tag: str | None = None) -> Node:
+    """`node` and everything under it, written from `level` down; the first node can take another `tag`."""
+    top = Node(level, tag or node.tag, node.value, node.xref, [], node.pointer)
+    pending = [(node, top)]
+    while pending:
+        old, new = pending.pop()
+        for child in old.children:
+            copy = Node(new.level + 1, child.tag, child.value, child.xref, [], child.pointer)
+            new.children.append(copy)
+            pending.append((child, copy))
+    return top
+
+
 _TITLE_TAGS = ("TITL", "ABBR", "TEXT")
 _CITATION_DETAIL = ("PAGE", "NOTE", "OBJE")
 
@@ -291,9 +304,11 @@ class Sources:
                 continue
             if child.tag in text_fields and value and not child.children and getattr(source, text_fields[child.tag]) is None:
                 setattr(source, text_fields[child.tag], value)
-            elif child.tag == "REPO" and source.repository is None and (name := self.repo_name(child)):
-                source.repository = name
-                if child.children:  # a call number: kept, under a tag the next import does not read as a repository
+            elif child.tag == "REPO" and (name := self.repo_name(child)):
+                # A call number, or a second repository: kept, under a tag the next import does not read as a repository.
+                if source.repository is None:
+                    source.repository = name
+                if child.children or source.repository != name:
                     left.append(Node(child.level, "_REPO", name, None, child.children))
             elif child.tag == "NOTE" and not child.children and (text := self.note(child)) and text.strip():
                 notes.append(text.strip())
@@ -336,18 +351,25 @@ class Sources:
             return [], node
         if node.pointer:
             self.used_objects.add(key)
-        title = next((c.value.strip() for c in record.children if c.tag == "TITL" and c.value.strip()), None)
+        title = next((c for c in record.children if c.tag == "TITL" and c.value.strip()), None)
+        level = node.level + 1  # a record's lines are one level down wherever the pointer to it is written
         refs: list[MediaRef] = []
-        left: list[Node] = []
+        left: list[Node] = [_moved(c, level) for c in node.children] if node.pointer else []
+        title_used = False
         for found in files:
             path = found.value.strip()
-            own = title or next((g.value.strip() for g in found.children if g.tag == "TITL" and g.value.strip()), None)
+            own = next((g.value.strip() for g in found.children if g.tag == "TITL" and g.value.strip()), None)
+            if own is None and title is not None:
+                own, title_used = title.value.strip(), True
             refs.append(MediaRef(url=path, title=own) if is_url(path) else MediaRef(file=path, title=own))
             rest = [g for g in found.children if g.tag not in ("FORM", "TITL")]
             if rest:
-                left.append(Node(found.level, "FILE", path, None, rest))
-        left += [c for c in record.children if c.tag not in ("FILE", "FORM", "TITL")]
-        return refs, Node(node.level, "OBJE", "", None, left) if left else None
+                left.append(_moved(Node(found.level, "FILE", path, None, rest), level))
+        if title is not None and not title_used:  # every file had a title of its own
+            left.append(_moved(title, level))
+        left += [_moved(c, level) for c in record.children if c.tag not in ("FILE", "FORM", "TITL")]
+        # `_OBJE`: the next import must not read the FILE under it as a second copy of the media
+        return refs, Node(node.level, "_OBJE", "", None, left) if left else None
 
     def note(self, node: Node) -> str | None:
         """The text of a `NOTE` line: a pointer resolves to its NOTE record (Gramps writes notes that way)."""
@@ -952,11 +974,14 @@ def _has_media(result: ImportResult) -> bool:
 
 
 def _with_schema_version(text: str, version: int) -> str:
-    """site.yml text saying `schema_version: <version>`, the rest as it was."""
-    line = f"schema_version: {version}"
-    if re.search(r"(?m)^schema_version:", text):
-        return re.sub(r"(?m)^schema_version:.*$", line, text, count=1)
-    return text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
+    """site.yml text saying `schema_version: <version>` unless it names a later one, the rest as it was."""
+    found = re.search(r"(?m)^schema_version:[ \t]*[\"']?(\d*)[\"']?", text)
+    if found:
+        if found.group(1) and int(found.group(1)) >= version:
+            return text
+        return text[:found.start()] + f"schema_version: {version}" + text[found.end():]
+    newline = "\r\n" if "\r\n" in text else "\n"
+    return text + ("" if not text or text.endswith("\n") else newline) + f"schema_version: {version}{newline}"
 
 
 def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str | None:
@@ -975,6 +1000,8 @@ def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str |
         return "the family already has people; import into an empty family (re-import is not supported)"
     if existing.sources:
         return "sources.yml already has sources; import into an empty family (re-import is not supported)"
+    if any(i.code in ("E-BAD-SOURCES", "E-SOURCE-KEY") for i in load_issues):
+        return "sources.yml cannot be read in full; fix it or move it away first"
     broken = next((i for i in load_issues if i.code == "E-BAD-FAMILY"), None)
     if broken is not None:  # an unreadable family.yml reads as empty; appending to it would bury the problem
         return f"family.yml cannot be read ({broken.message}); fix it or move it away first"
@@ -1030,7 +1057,7 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
         writes[data_dir / "sources.yml"] = emit.sources(result.sources)
     if result.sources or _has_media(result):
         site = data_dir / "site.yml"
-        writes[site] = _with_schema_version(site.read_text(encoding="utf-8") if site.exists() else "", 4)
+        writes[site] = _with_schema_version(site.read_bytes().decode("utf-8") if site.exists() else "", 4)
     digest = hashlib.sha256(source).hexdigest()[:8]
     archive = data_dir / "archive" / f"{Path(source_name).stem}-{digest}.ged"
     writes[archive] = source

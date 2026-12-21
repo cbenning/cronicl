@@ -111,10 +111,20 @@ def test_media_entries_take_four_forms():
     assert [r.line for r in refs] == [2, 3, 4, 5]
 
 
-@pytest.mark.parametrize("entry", ["{file: a.pdf, url: 'http://x.org'}", "{title: only}", "{file: ''}", "[x]", "{file: [a]}"])
+@pytest.mark.parametrize("entry", ["{file: a.pdf, url: 'http://x.org'}", "{title: only}", "{file: ''}", "[x]", "{file: [a]}", "{file: a.pdf, url: ''}"])
 def test_a_media_entry_needs_exactly_one_of_file_or_url(entry):
     refs, issues = media(f"media:\n  - {entry}\n")
     assert refs == [] and codes(issues) == [("E-RECORD-SHAPE", 2)]
+
+
+def test_a_media_title_must_be_text():
+    refs, issues = media("media:\n  - {file: a.pdf, title: [x]}\n")
+    assert codes(issues) == [("E-RECORD-SHAPE", 2)]
+
+
+def test_source_files_and_links_name_themselves_in_the_shape_error():
+    _, issues = load_sources_text("a:\n  title: T\n  files: x.pdf\n  links: y\n")
+    assert [i.message.split(" must")[0].rsplit(" ", 1)[-1] for i in issues] == ["files", "links"]
 
 
 def test_media_that_is_not_a_list_is_a_shape_error_with_the_chosen_code():

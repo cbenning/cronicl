@@ -237,3 +237,60 @@ def test_a_plain_text_cite_survives_a_round_trip_as_plain_text(tmp_path):
     trees = trip(tmp_path, HEAD + PERSON + "1 BIRT\n2 DATE 1900\n2 SOUR @S1@\n0 @S1@ SOUR\n1 TITL Parish book\n0 TRLR\n")
     for tree in trees:
         assert tree.sources == {} and tree.people["pilgrim-pat"].birth.extra["cite"] == ["Parish book"]
+
+
+SOURCED = HEAD + "0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 SOUR @S1@\n3 PAGE 1\n{cite}0 @S1@ SOUR\n1 TITL T\n{source}{objects}0 TRLR\n"
+
+
+def export_text(tmp_path, ged):
+    from gedcom_check import problems
+
+    folder = tmp_path / "x"
+    folder.mkdir()
+    (folder / "in.ged").write_text(ged, encoding="utf-8")
+    assert main(["import-gedcom", str(folder / "in.ged"), "--dir", str(folder), "--apply"]) == 0
+    out = folder / "out.ged"
+    main(["export-gedcom", "--dir", str(folder), "--out", str(out), "--include-living"])
+    text = out.read_text(encoding="utf-8")
+    assert problems(text) == []
+    return text, folder
+
+
+def test_leftovers_of_an_object_record_stay_under_it_at_the_right_level(tmp_path):
+    objects = "0 @O1@ OBJE\n1 FILE a.png\n2 _CROP 1\n1 NOTE keep me\n1 _FOO bar\n"
+    text, _ = export_text(tmp_path, SOURCED.format(cite="3 OBJE @O1@\n", source="", objects=objects))
+    lines = text.splitlines()
+    at = next(i for i, line in enumerate(lines) if line.endswith("OBJE") and line.startswith("3 _"))
+    assert lines[at:at + 5] == ["3 _OBJE", "4 FILE a.png", "5 _CROP 1", "4 NOTE keep me", "4 _FOO bar"]
+    assert text.count("FILE a.png") == 2  # once as the file, once kept with the lines that came with it
+
+
+def test_children_of_an_object_pointer_are_set_aside(tmp_path):
+    objects = "0 @O1@ OBJE\n1 FILE a.png\n"
+    ged = SOURCED.format(cite="3 OBJE @O1@\n4 _PRIM Y\n", source="", objects=objects)
+    text, folder = export_text(tmp_path, ged)
+    assert "_PRIM Y" in text and "_PRIM Y" in (folder / "archive" / "gedcom-extra.yml").read_text()
+
+
+def test_leftovers_of_a_source_level_object_stay_at_the_right_level(tmp_path):
+    text, _ = export_text(tmp_path, SOURCED.format(cite="", source="1 OBJE @O1@\n", objects="0 @O1@ OBJE\n1 FILE a.png\n1 _FOO bar\n"))
+    assert "\n1 _OBJE\n2 _FOO bar\n" in text
+
+
+def test_a_dropped_extra_block_leaves_no_blank_line(tmp_path):
+    text, _ = export_text(tmp_path, SOURCED.format(cite="", source="1 OBJE @NOPE@\n", objects=""))
+    assert "" not in text.splitlines()
+
+
+def test_a_second_repository_under_a_source_keeps_its_name(tmp_path):
+    ged = SOURCED.format(cite="", source="1 REPO @R1@\n1 REPO @R2@\n", objects="0 @R1@ REPO\n1 NAME First\n0 @R2@ REPO\n1 NAME Second\n")
+    text, folder = export_text(tmp_path, ged)
+    assert "First" in text and "Second" in text
+    assert load_tree(folder)[0].sources["t"].repository == "First"
+
+
+def test_each_file_keeps_its_own_title(tmp_path):
+    objects = "0 @O1@ OBJE\n1 TITL outer\n1 FILE a.png\n2 TITL inner\n1 FILE b.png\n"
+    _, folder = export_text(tmp_path, SOURCED.format(cite="3 OBJE @O1@\n", source="", objects=objects))
+    birth = load_tree(folder)[0].people["b-a"].birth.citations[0]
+    assert [(m.file, m.title) for m in birth.media] == [("a.png", "inner"), ("b.png", "outer")]

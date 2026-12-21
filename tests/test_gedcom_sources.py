@@ -159,3 +159,25 @@ def test_the_imported_folder_checks_clean_apart_from_missing_files(tmp_path):
 def test_unused_sources_are_skipped_and_counted(tmp_path):
     result, tree, _ = run(tmp_path, CENSUS, "0 @I1@ INDI\n1 NAME A /B/\n")
     assert tree.sources == {} and (result.skipped["SOUR"], result.skipped["REPO"]) == (1, 1)
+
+
+@pytest.mark.parametrize("existing", ["a: [unclosed\n", "Bad Id:\n  title: precious\n"])
+def test_import_refuses_an_unreadable_or_rejected_sources_yml(tmp_path, existing):
+    (tmp_path / "sources.yml").write_text(existing)
+    data = gedcom(CENSUS, ADA)
+    nodes, _ = parse_nodes(decode_gedcom(data))
+    with pytest.raises(ImportRefused, match="sources.yml"):
+        write_import_family(import_nodes(nodes), tmp_path, data, "in.ged")
+    assert (tmp_path / "sources.yml").read_text() == existing
+
+
+def test_the_schema_version_edit_keeps_a_comment_and_the_line_endings(tmp_path):
+    (tmp_path / "site.yml").write_bytes(b"title: Mine\r\nschema_version: 3 # old\r\n")
+    run(tmp_path, CENSUS, ADA)
+    assert (tmp_path / "site.yml").read_bytes() == b"title: Mine\r\nschema_version: 4 # old\r\n"
+
+
+def test_a_newer_schema_version_is_left_alone(tmp_path):
+    (tmp_path / "site.yml").write_text("schema_version: 5\n")
+    run(tmp_path, CENSUS, ADA)
+    assert (tmp_path / "site.yml").read_text() == "schema_version: 5\n"

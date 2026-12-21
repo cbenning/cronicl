@@ -6,7 +6,7 @@ from pathlib import Path
 from .family import has_family, read_family
 from .issues import Issue
 from .model import Tree
-from .sources import load_sources
+from .sources import load_sources, sources_broken
 from .yamltext import load_text
 
 
@@ -55,6 +55,7 @@ def load_tree(data_dir: Path) -> tuple[Tree, list[Issue]]:
     site, issues = load_site(data_dir)
     tree = Tree(site=site, schema_version=schema_version_of(site), data_dir=data_dir)
     tree.sources, source_issues = load_sources(data_dir, tree.schema_version)
+    tree.sources_broken = sources_broken(source_issues)
     issues = issues + source_issues
     if not has_family(data_dir):
         if (data_dir / "family.yaml").exists():

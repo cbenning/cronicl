@@ -417,8 +417,9 @@ title (the slug of its xref when it has none), numbered `-2`, `-3` when taken; `
 `PAGE` as `page`, its `NOTE` as `note` and its `OBJE` as `media`. `OBJE` under an `INDI`, a `FAM` (the couple's
 `media`) or an event becomes `media`; a level-0 `OBJE` is resolved by its pointer. A `FILE` that is a web address
 becomes a `url`, any other `FILE` a `file`, kept as written and not copied (so `check` reports `W-MEDIA-MISSING`
-until the file is in `media/`); `TITL` becomes `title`, and `FORM` is dropped. A source no fact cites is not
-imported. A `site.yml` is set to `schema_version: 4` when anything imported needs it.
+until the file is in `media/`); `TITL` becomes `title` (a `FILE`'s own `TITL` wins), and `FORM` is dropped. A source
+no fact cites is not imported. Only the `NAME` of a `REPO` record is kept: its address, phone and web lines are not;
+a second `REPO` under a source is set aside. A `site.yml` is set to `schema_version: 4` when anything imported needs it.
 
 Lines that cannot be mapped are set aside. Those under a person's records go to `archive/gedcom-extra.yml` as
 before; those under a citation stay with that fact, tied to `SOUR @id@` where `id` is the source's new id. Those

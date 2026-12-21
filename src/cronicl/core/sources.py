@@ -82,13 +82,15 @@ def _optional_bool(mapping: Mapping, owner: str, path: str, issues: list[Issue],
     return flag
 
 
-def parse_media(value, issues: list[Issue], owner: str, path: str, line: int | None, shape_code: str = "E-RECORD-SHAPE") -> list[MediaRef]:
+def parse_media(
+    value, issues: list[Issue], owner: str, path: str, line: int | None, shape_code: str = "E-RECORD-SHAPE", what: str = "media"
+) -> list[MediaRef]:
     """The list under a `media:`, `files:` or `links:` key. An entry is text (a URL when it starts with http:// or
     https://, else a path under media/) or a mapping with exactly one of `file` or `url`."""
     if value is None or value == "":
         return []
     if not isinstance(value, Sequence):
-        issues.append(Issue(shape_code, f"{owner}media must be a list of files and links", path, line))
+        issues.append(Issue(shape_code, f"{owner}{what} must be a list of files and links", path, line))
         return []
     out: list[MediaRef] = []
     for entry, at in zip(value, value.lines):
@@ -99,11 +101,14 @@ def parse_media(value, issues: list[Issue], owner: str, path: str, line: int | N
         elif isinstance(entry, Mapping):
             _unknown_keys(entry, MEDIA_KNOWN, f"{owner}media: ", path, issues)
             file, url = text_of(entry.get("file")), text_of(entry.get("url"))
-            if (file is None) == (url is None):
+            if (file is None) == (url is None) or ("file" in entry and "url" in entry):
                 issues.append(Issue(shape_code, f"{owner}a media entry needs exactly one of file or url", path, at))
                 continue
+            title = entry.get("title")
+            if title not in (None, "") and not isinstance(title, str):
+                issues.append(Issue(shape_code, f"{owner}a media title must be text", path, entry.lines.get("title", at)))
             out.append(
-                MediaRef(file=file, url=url, title=text_of(entry.get("title")), line=at,
+                MediaRef(file=file, url=url, title=text_of(title), line=at,
                          publish=_optional_bool(entry, owner, path, issues, shape_code))
             )
         else:
@@ -158,8 +163,8 @@ def _source(key: str, value: Mapping, issues: list[Issue], line: int) -> Source 
             issues.append(Issue("W-BLANK", f"{owner}{name} is blank; give it a value or remove it", SOURCES_FILE, value.lines.get(name)))
         else:
             setattr(out, name, text_of(field_value))
-    out.files = parse_media(value.get("files"), issues, owner, SOURCES_FILE, value.lines.get("files"), "E-SOURCE-SHAPE")
-    out.links = parse_media(value.get("links"), issues, owner, SOURCES_FILE, value.lines.get("links"), "E-SOURCE-SHAPE")
+    out.files = parse_media(value.get("files"), issues, owner, SOURCES_FILE, value.lines.get("files"), "E-SOURCE-SHAPE", "files")
+    out.links = parse_media(value.get("links"), issues, owner, SOURCES_FILE, value.lines.get("links"), "E-SOURCE-SHAPE", "links")
     out.publish = _optional_bool(value, owner, SOURCES_FILE, issues, "E-SOURCE-SHAPE")
     refs = value.get("refs")
     if isinstance(refs, Mapping):
@@ -203,6 +208,11 @@ def load_sources_text(raw: str | None, schema_version: int = 4) -> tuple[dict[st
     if sources and schema_version < 4:
         issues.append(Issue("E-NEEDS-SCHEMA-4", f"{SOURCES_FILE} needs schema_version: 4 in site.yml", SOURCES_FILE, 1))
     return sources, issues
+
+
+def sources_broken(issues: list[Issue]) -> bool:
+    """True when sources.yml, or an entry of it, was rejected: citations of an id may then name one that was not kept."""
+    return any(issue.code in ("E-BAD-SOURCES", "E-SOURCE-KEY", "E-SOURCE-SHAPE") for issue in issues)
 
 
 def load_sources(data_dir: Path, schema_version: int = 4) -> tuple[dict[str, Source], list[Issue]]:

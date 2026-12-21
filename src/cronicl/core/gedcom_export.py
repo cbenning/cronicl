@@ -257,7 +257,8 @@ class _Export:
         for ref in source.files + source.links:
             self.media(1, ref)
         if source.id in self.source_extra:
-            w.raw(self.extra_lines(self.source_extra[source.id], source.id, _SOURCE_MAPPED_TAGS, "archive/gedcom-extra-sources.yml"))
+            if text := self.extra_lines(self.source_extra[source.id], source.id, _SOURCE_MAPPED_TAGS, "archive/gedcom-extra-sources.yml"):
+                w.raw(text)
 
     def run(self) -> str:
         tree, w = self.tree, self.out
@@ -330,7 +331,8 @@ class _Export:
             for ref in person.media:
                 self.media(1, ref)
             if person.id in self.extra:
-                w.raw(self.person_extra(person.id))
+                if text := self.person_extra(person.id):
+                    w.raw(text)
         for xref_, adopted in famc:
             w.line(1, "FAMC", xref_, pointer=True)
             if adopted:

@@ -21,9 +21,7 @@ def resolve(media_dir: Path, value: str) -> Path | None:
     candidate = media_dir / value
     try:
         real = candidate.resolve()
-        inside = real.is_relative_to(media_dir.resolve())
-    except (OSError, ValueError):
+        found = real.is_relative_to(media_dir.resolve()) and real.is_file()
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: a symlink loop, on Python before 3.13
         return None
-    if not inside or not real.is_file():
-        return None
-    return candidate
+    return candidate if found else None

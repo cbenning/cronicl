@@ -110,3 +110,31 @@ def test_unknown_keys_in_media_and_citations_warn_once(tmp_path, write):
 def test_a_mixed_cite_list_raises_no_shape_error(tmp_path, write):
     found = check(tmp_path, write, "a:\n  name: {given: A}\n  birth: {date: 1900, cite: [Parish register, {source: census}]}\n")
     assert found == []
+
+
+def test_a_citation_of_a_source_that_failed_to_load_is_not_also_dangling(tmp_path, write):
+    family = "a:\n  name: {given: A}\n  birth: {date: 1900, cite: {source: census}}\n"
+    found = [f[0] for f in check(tmp_path, write, family, sources="Bad Id:\n  title: T\ncensus:\n  title: C\n")]
+    assert "E-SOURCE-KEY" in found and "E-DANGLING-SOURCE" not in found and "W-SOURCE-UNUSED" not in found
+
+
+def test_a_broken_sources_file_does_not_make_citations_dangle(tmp_path, write):
+    family = "a:\n  name: {given: A}\n  birth: {date: 1900, cite: {source: census}}\n"
+    found = [f[0] for f in check(tmp_path, write, family, sources="a: [unclosed\n")]
+    assert "E-BAD-SOURCES" in found and "E-DANGLING-SOURCE" not in found
+
+
+def test_a_person_or_couple_record_cannot_cite(tmp_path, write):
+    family = "a:\n  name: {given: A}\n  cite: {source: ghost}\n"
+    assert "E-DANGLING-SOURCE" not in [f[0] for f in check(tmp_path, write, family)]
+
+
+@pytest.mark.parametrize("url", ["https://exa\\mple.org/x", "http://:80/x", "https://@/x"])
+def test_a_link_without_a_host_or_with_a_backslash_warns(tmp_path, write, url):
+    assert [f[0] for f in media(tmp_path, write, f"{{url: '{url}'}}")] == ["W-MEDIA-BAD-URL"]
+
+
+def test_a_symlink_loop_in_media_is_one_warning_not_a_crash(tmp_path, write):
+    (tmp_path / "media").mkdir()
+    (tmp_path / "media" / "loop").symlink_to("loop")
+    assert [f[0] for f in media(tmp_path, write, "loop")] in (["W-MEDIA-MISSING"], ["W-MEDIA-UNSAFE"])

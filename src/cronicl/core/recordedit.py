@@ -18,11 +18,11 @@ from .yamltext import Mapping, Sequence, load_text, locate
 
 LONG = 100  # the longest line the editor writes into a flow mapping
 
-PERSON_ORDER = ("name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "living", "refs", "bio")
-COUPLE_ORDER = ("events", "note")
+PERSON_ORDER = ("name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "media", "living", "refs", "bio")
+COUPLE_ORDER = ("events", "media", "note")
 NAME_ORDER = ("given", "surname", "prefix", "suffix", "nickname", "also")
-VITAL_ORDER = ("date", "place", "note", "cite")
-EVENT_ORDER = ("type", "date", "place", "value", "note", "cite")
+VITAL_ORDER = ("date", "place", "note", "cite", "media")
+EVENT_ORDER = ("type", "date", "place", "value", "note", "cite", "media")
 REFS_ORDER = ("gedcom", "gallery")
 _NESTED_ORDER = {"name": NAME_ORDER, "birth": VITAL_ORDER, "death": VITAL_ORDER, "refs": REFS_ORDER}
 _DICT_KEYS = ("name", "birth", "death", "refs")  # values that are mappings (birth and death may be a bare date)
