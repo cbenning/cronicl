@@ -3,17 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .sources import Source
+from .sources import Citation, MediaRef, Source
 
 
 @dataclass
 class Event:
     date: str | None = None
     place: str | None = None
-    extra: dict = field(default_factory=dict)
+    extra: dict = field(default_factory=dict)  # note and cite (as display text) among them
+    citations: list[Citation] = field(default_factory=list)
+    media: list[MediaRef] = field(default_factory=list)
 
     def is_empty(self) -> bool:
-        return not (self.date or self.place or self.extra)
+        return not (self.date or self.place or self.extra or self.media)
 
 
 @dataclass
@@ -25,7 +27,9 @@ class Partnership:
     end_reason: str | None = None
     place: str | None = None
     note: str | None = None
-    cite: list[str] = field(default_factory=list)
+    cite: list[str] = field(default_factory=list)  # display text of each citation
+    citations: list[Citation] = field(default_factory=list)
+    media: list[MediaRef] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
 
@@ -40,7 +44,9 @@ class LifeEvent:
     place: str | None = None
     value: str | None = None
     note: str | None = None
-    cite: list[str] = field(default_factory=list)
+    cite: list[str] = field(default_factory=list)  # display text of each citation
+    citations: list[Citation] = field(default_factory=list)
+    media: list[MediaRef] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
 
@@ -61,6 +67,8 @@ class Person:
     living: bool | None = None
     living_text: str | None = None  # the `living` value as written (None when absent), for validation only
     portrait: str | None = None
+    media: list[MediaRef] = field(default_factory=list)
+    couple_media: dict[str, list[MediaRef]] = field(default_factory=dict)  # partner id -> the couple record's `media:`
     gallery_id: str | None = None
     parents: list[str] = field(default_factory=list)  # birth parents
     adoptive_parents: list[str] = field(default_factory=list)

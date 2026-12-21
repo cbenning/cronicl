@@ -35,10 +35,11 @@ class MediaRef:
 
 @dataclass
 class Citation:
-    """A plain-text citation has only `text`; a structured one names a `source`."""
+    """One citation. `text` is what a reader shows: the written text of a plain citation, or the title of the
+    source (its id when there is no title) of a structured one, which also names that `source`."""
 
     source: str | None = None
-    text: str | None = None
+    text: str = ""
     page: str | None = None
     note: str | None = None
     media: list[MediaRef] = field(default_factory=list)
@@ -110,7 +111,7 @@ def parse_media(value, issues: list[Issue], owner: str, path: str, line: int | N
     return out
 
 
-def _citation(entry: Mapping, issues: list[Issue], owner: str, path: str, line: int | None) -> Citation | None:
+def _citation(entry: Mapping, sources: dict[str, Source], issues: list[Issue], owner: str, path: str, line: int | None) -> Citation | None:
     _unknown_keys(entry, CITATION_KNOWN, f"{owner}cite: ", path, issues)
     source = text_of(entry.get("source"))
     if source is None:
@@ -120,13 +121,14 @@ def _citation(entry: Mapping, issues: list[Issue], owner: str, path: str, line: 
     for key, text in (("page", page), ("note", note)):
         if text not in (None, "") and not isinstance(text, str):
             issues.append(Issue("E-RECORD-SHAPE", f"{owner}cite {key} must be text", path, entry.lines.get(key, line)))
+    found = sources.get(source)
     return Citation(
-        source=source, page=text_of(page), note=text_of(note), line=line,
+        source=source, text=(found.title if found is not None else None) or source, page=text_of(page), note=text_of(note), line=line,
         media=parse_media(entry.get("media"), issues, owner, path, entry.lines.get("media", line)),
     )
 
 
-def parse_cites(value, issues: list[Issue], owner: str, path: str, line: int | None) -> list[Citation]:
+def parse_cites(value, sources: dict[str, Source], issues: list[Issue], owner: str, path: str, line: int | None) -> list[Citation]:
     """A `cite:` value: text, a citation mapping, or a list mixing both."""
     if value is None or value == "":
         return []
@@ -137,20 +139,12 @@ def parse_cites(value, issues: list[Issue], owner: str, path: str, line: int | N
             if item.strip():
                 out.append(Citation(text=item.strip(), line=at))
         elif isinstance(item, Mapping):
-            found = _citation(item, issues, owner, path, at)
+            found = _citation(item, sources, issues, owner, path, at)
             if found is not None:
                 out.append(found)
         else:
             issues.append(Issue("E-RECORD-SHAPE", f"{owner}a citation must be text or a mapping with a source", path, at))
     return out
-
-
-def cite_text(citation: Citation, sources: dict[str, Source]) -> str:
-    """What a reader shows for a citation: its text, or its source's title (the source id when there is none)."""
-    if citation.source is None:
-        return citation.text or ""
-    source = sources.get(citation.source)
-    return (source.title if source is not None and source.title else None) or citation.source
 
 
 def _source(key: str, value: Mapping, issues: list[Issue], line: int) -> Source | None:

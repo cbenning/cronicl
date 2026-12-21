@@ -52,7 +52,9 @@ class Family:
         self.data_dir = Path(data_dir)
         self.site_text, self.files = site_text, files
         self.today = today or date.today()
-        self.tree, load = load_tree_from_texts(site_text, files, self.data_dir)
+        sources = self.data_dir / "sources.yml"  # the editor does not change sources yet, so it is read as it is on disk
+        sources_text = sources.read_bytes().decode("utf-8", "replace") if sources.is_file() else None
+        self.tree, load = load_tree_from_texts(site_text, files, self.data_dir, sources_text)
         self.issues: list[Issue] = check_all(self.tree, load)
         privacy = (self.tree.site or {}).get("privacy")
         self.cutoff = (parse_int(privacy.get("cutoff_years")) if isinstance(privacy, dict) else None) or 100

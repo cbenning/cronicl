@@ -64,7 +64,7 @@ def test_the_example_loads_into_the_model(tmp_path, write_family):
     ada = tree.people["lovelace-ada"]
     assert (ada.given, ada.surname, ada.nickname, ada.also) == ("Augusta Ada", "Lovelace", "Ada", ["Countess of Lovelace", "A. A. King"])
     assert ada.sex == "F" and ada.birth.date == "1815-12-10" and ada.birth.place == "London, England"
-    assert ada.birth.extra == {"note": "Born at Piccadilly Terrace.", "cite": "Parish register, St George Hanover Square"}
+    assert ada.birth.extra == {"note": "Born at Piccadilly Terrace.", "cite": ["Parish register, St George Hanover Square"]}
     assert ada.death.date == "1852-11-27" and ada.parents == ["byron-george", "milbanke-annabella"]
     assert [e.type for e in ada.events] == ["occupation", "residence", "burial"]
     assert ada.events[0].value == "Mathematician" and ada.events[0].cite == ["Letters to Charles Babbage"]

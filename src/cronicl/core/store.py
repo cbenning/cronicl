@@ -43,7 +43,7 @@ def load_site_text(raw: str | None) -> tuple[dict, list[Issue]]:
     return data, issues
 
 
-def _schema_version(site: dict) -> int:
+def schema_version_of(site: dict) -> int:
     """The format version `site.yml` declares; a file that does not say is read as version 3."""
     version = site.get("schema_version")
     return int(version) if isinstance(version, str) and version.strip() in ("3", "4") else 3
@@ -53,7 +53,7 @@ def load_tree(data_dir: Path) -> tuple[Tree, list[Issue]]:
     """The whole data folder: site settings and the family. A folder with no family file is an error that says how to start one."""
     data_dir = Path(data_dir)
     site, issues = load_site(data_dir)
-    tree = Tree(site=site, schema_version=_schema_version(site), data_dir=data_dir)
+    tree = Tree(site=site, schema_version=schema_version_of(site), data_dir=data_dir)
     tree.sources, source_issues = load_sources(data_dir, tree.schema_version)
     issues = issues + source_issues
     if not has_family(data_dir):
@@ -62,7 +62,7 @@ def load_tree(data_dir: Path) -> tuple[Tree, list[Issue]]:
         else:
             hint = "; run `cronicl init` to start one"
         return tree, issues + [Issue("E-NO-FAMILY", f"no family.yml (or family/ folder) in {data_dir}{hint}", "family.yml")]
-    people, record_issues = read_family(data_dir)
+    people, record_issues = read_family(data_dir, tree.sources)
     issues = issues + record_issues
     for person in people:
         tree.people[person.id] = person
