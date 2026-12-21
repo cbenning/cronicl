@@ -10,6 +10,7 @@ from .dates import from_gedcom, gedcom_date_phrase
 from .issues import Issue
 from .model import Event, LifeEvent, Partnership, Person
 from .slug import natural_key, person_slug, slugify, unique_id
+from .sources import Citation, MediaRef, Source, is_url
 from .store import load_tree
 from .textvalues import normal_type
 
@@ -140,6 +141,8 @@ class ImportResult:
     families: int
     issues: list[Issue]
     skipped: dict[str, int]
+    sources: list[Source] = field(default_factory=list)  # the sources the facts cite, by id
+    source_extra: dict[str, str] = field(default_factory=dict)  # source id -> the GEDCOM lines of its record set aside
 
 
 class ImportRefused(Exception):
@@ -169,41 +172,182 @@ def _lines(nodes: list[Node]) -> str | None:
     return "\n".join(out) or None
 
 
-class Sources:
-    """The level-0 SOUR and NOTE records of a file, by xref, and which of them a fact has used."""
+_TITLE_TAGS = ("TITL", "ABBR", "TEXT")
+_CITATION_DETAIL = ("PAGE", "NOTE", "OBJE")
 
-    def __init__(self, texts: dict[str, str] | None = None, notes: dict[str, str] | None = None) -> None:
-        self.texts = texts or {}
-        self.notes = notes or {}
+
+def _detailed_pointers(nodes: list[Node]) -> set[str]:
+    """The xrefs of the SOUR records some citation points at while giving a page, a note or an object."""
+    found: set[str] = set()
+    pending = list(nodes)
+    while pending:
+        node = pending.pop()
+        if node.tag == "SOUR" and node.pointer and any(child.tag in _CITATION_DETAIL for child in node.children):
+            found.add(node.value.strip().strip("@"))
+        pending.extend(node.children)
+    return found
+
+
+class Sources:
+    """The level-0 SOUR, REPO, OBJE and NOTE records of a file, by xref, and which of them a fact has used.
+
+    A SOUR record that is only a title, and that no citation gives a page, note or object, stays plain citation text
+    (`texts`). Any other becomes a `Source` (`records`), given its id when a fact first cites it.
+    """
+
+    def __init__(self) -> None:
+        self.texts: dict[str, str] = {}  # SOUR xref -> title
+        self.notes: dict[str, str] = {}
+        self.records: dict[str, Node] = {}  # SOUR records that become sources
+        self.title_nodes: dict[str, Node] = {}
+        self.repos: dict[str, str] = {}
+        self.objects: dict[str, Node] = {}
         self.used: set[str] = set()
         self.used_notes: set[str] = set()
+        self.used_repos: set[str] = set()
+        self.used_objects: set[str] = set()
+        self.ids: dict[str, str] = {}  # xref -> source id
+        self.sources: dict[str, Source] = {}  # source id -> source
+        self.leftovers: dict[str, list[Node]] = {}  # source id -> the lines of its record that are not mapped
 
     @classmethod
     def from_nodes(cls, nodes: list[Node]) -> Sources:
-        texts: dict[str, str] = {}
-        notes: dict[str, str] = {}
+        found = cls()
+        detailed = _detailed_pointers(nodes)
         for node in nodes:
-            if node.tag == "NOTE" and node.xref and node.value.strip():
-                notes.setdefault(node.xref.strip("@"), node.value)
-            if node.tag != "SOUR" or not node.xref:
+            if not node.xref:
                 continue
-            for tag in ("TITL", "ABBR", "TEXT"):
-                found = next((c.value.strip() for c in node.children if c.tag == tag and c.value.strip()), None)
-                if found:
-                    texts[node.xref.strip("@")] = found
-                    break
-        return cls(texts, notes)
+            key = node.xref.strip("@")
+            if node.tag == "NOTE" and node.value.strip():
+                found.notes.setdefault(key, node.value)
+            elif node.tag == "OBJE":
+                found.objects.setdefault(key, node)
+            elif node.tag == "REPO":
+                name = next((c.value.strip() for c in node.children if c.tag == "NAME" and c.value.strip()), None)
+                if name:
+                    found.repos.setdefault(key, name)
+            elif node.tag == "SOUR":
+                title = next((c for tag in _TITLE_TAGS for c in node.children if c.tag == tag and c.value.strip()), None)
+                if title is not None:
+                    found.texts[key] = title.value.strip()
+                    found.title_nodes[key] = title
+                if any(child is not title for child in node.children) or key in detailed:
+                    found.records[key] = node
+        return found
 
-    def cite(self, node: Node) -> str | None:
-        """The citation text of a `SOUR` line: a pointer resolves to its record's title; inline text is itself."""
+    def cite(self, node: Node) -> tuple[Citation, list[Node]] | None:
+        """A `SOUR` line as a citation, with the lines under it that are not mapped.
+
+        A pointer to a record that becomes a source is a citation of it, with its PAGE, NOTE and OBJE; a pointer to
+        a title-only record, and inline text, is plain text with every line under it left over.
+        """
         value = node.value.strip()
+        if not node.pointer:
+            return (Citation(text=value), list(node.children)) if value else None
+        key = value.strip("@")
+        if key not in self.records:
+            if key not in self.texts:
+                return None
+            self.used.add(key)
+            return Citation(text=self.texts[key]), list(node.children)
+        self.used.add(key)
+        source = self.sources[self.source_id(key)]
+        citation = Citation(source=source.id, text=source.title or source.id)
+        notes: list[str] = []
+        rest: list[Node] = []
+        for child in node.children:
+            text = self.note(child) if child.tag == "NOTE" and not child.children else None
+            if child.tag == "PAGE" and citation.page is None and child.value.strip() and not child.children:
+                citation.page = child.value.strip()
+            elif text and text.strip():
+                notes.append(text.strip())
+            elif child.tag == "OBJE":
+                refs, left = self.media(child)
+                citation.media += refs
+                rest += [left] if left else []
+            else:
+                rest.append(child)
+        citation.note = "\n".join(notes) or None
+        return citation, rest
+
+    def source_id(self, key: str) -> str:
+        """The id of the source made from SOUR record `key`: its title as a slug (its xref when there is none),
+        numbered when another source has it."""
+        if key not in self.ids:
+            base = slugify(self.texts.get(key, "")) or slugify(key) or "source"
+            self.ids[key] = unique_id(base, set(self.sources))
+            self.sources[self.ids[key]] = self._source(self.ids[key], key)
+        return self.ids[key]
+
+    def _source(self, source_id: str, key: str) -> Source:
+        record = self.records[key]
+        source = Source(id=source_id, title=self.texts.get(key), gedcom_id=key)
+        notes: list[str] = []
+        left: list[Node] = []
+        text_fields = {"AUTH": "author", "PUBL": "publication"}
+        for child in record.children:
+            value = child.value.strip()
+            if child is self.title_nodes.get(key):
+                continue
+            if child.tag in text_fields and value and not child.children and getattr(source, text_fields[child.tag]) is None:
+                setattr(source, text_fields[child.tag], value)
+            elif child.tag == "REPO" and source.repository is None and (name := self.repo_name(child)):
+                source.repository = name
+                if child.children:  # a call number: kept, under a tag the next import does not read as a repository
+                    left.append(Node(child.level, "_REPO", name, None, child.children))
+            elif child.tag == "NOTE" and not child.children and (text := self.note(child)) and text.strip():
+                notes.append(text.strip())
+            elif child.tag == "OBJE":
+                refs, rest = self.media(child)
+                source.files += [ref for ref in refs if ref.file]
+                source.links += [ref for ref in refs if ref.url]
+                left += [rest] if rest else []
+            else:
+                left.append(child)
+        source.note = "\n".join(notes) or None
+        if left:
+            self.leftovers[source_id] = left
+        return source
+
+    def repo_name(self, node: Node) -> str | None:
+        """The name a `REPO` line under a source gives: its record's NAME for a pointer, else its own text."""
+        if not node.pointer:
+            return node.value.strip() or None
+        key = node.value.strip().strip("@")
+        if key in self.repos:
+            self.used_repos.add(key)
+            return self.repos[key]
+        return None
+
+    def media(self, node: Node) -> tuple[list[MediaRef], Node | None]:
+        """An `OBJE` line (or the record it points at) as media, with what is not mapped as one more `OBJE` node.
+
+        Every FILE becomes a ref: a web address as a link, anything else as a path as written. The title is the OBJE's
+        TITL, or the FILE's own. An object with no FILE is not mapped at all and comes back whole.
+        """
+        record = node
         if node.pointer:
-            key = value.strip("@")
-            if key in self.texts:
-                self.used.add(key)
-                return self.texts[key]
-            return None
-        return value or None
+            key = node.value.strip().strip("@")
+            if key not in self.objects:
+                return [], node
+            record = self.objects[key]
+        files = [c for c in record.children if c.tag == "FILE" and c.value.strip()]
+        if not files:
+            return [], node
+        if node.pointer:
+            self.used_objects.add(key)
+        title = next((c.value.strip() for c in record.children if c.tag == "TITL" and c.value.strip()), None)
+        refs: list[MediaRef] = []
+        left: list[Node] = []
+        for found in files:
+            path = found.value.strip()
+            own = title or next((g.value.strip() for g in found.children if g.tag == "TITL" and g.value.strip()), None)
+            refs.append(MediaRef(url=path, title=own) if is_url(path) else MediaRef(file=path, title=own))
+            rest = [g for g in found.children if g.tag not in ("FORM", "TITL")]
+            if rest:
+                left.append(Node(found.level, "FILE", path, None, rest))
+        left += [c for c in record.children if c.tag not in ("FILE", "FORM", "TITL")]
+        return refs, Node(node.level, "OBJE", "", None, left) if left else None
 
     def note(self, node: Node) -> str | None:
         """The text of a `NOTE` line: a pointer resolves to its NOTE record (Gramps writes notes that way)."""
@@ -225,17 +369,25 @@ def _note_text(node: Node, sources: Sources | None) -> str | None:
 def _event(node: Node, label: str, owner: str, extra: list[Node], issues: list[Issue], sources: Sources | None = None) -> Event:
     """Map a BIRT/DEAT/MARR node; unmapped sub-lines are appended to `extra`."""
     date = place = None
-    cites: list[str] = []
+    citations: list[Citation] = []
+    media: list[MediaRef] = []
     notes: list[str] = []
     leftovers: list[Node] = []
     for child in node.children:
         if child.tag == "SOUR" and sources is not None:
-            text = sources.cite(child)
-            if text:
-                cites.append(text)
-                if child.children:  # a PAGE, QUAY or the like: kept, tied to the source's text
-                    leftovers.append(Node(child.level, "SOUR", text, None, child.children))
+            found = sources.cite(child)
+            if found:
+                citation, rest = found
+                citations.append(citation)
+                if rest:  # a QUAY or the like: kept, tied to the source's id (or the text of a plain citation)
+                    leftovers.append(Node(child.level, "SOUR", citation.source or citation.text, None, rest))
                 continue
+        if child.tag == "OBJE" and sources is not None:
+            refs, rest = sources.media(child)
+            media += refs
+            if rest:
+                leftovers.append(rest)
+            continue
         text = _note_text(child, sources) if child.tag == "NOTE" else None
         if text and text.strip() and not child.children:
             notes.append(text.strip())
@@ -266,9 +418,9 @@ def _event(node: Node, label: str, owner: str, extra: list[Node], issues: list[I
     facts: dict = {}
     if notes:
         facts["note"] = "\n".join(notes)
-    if cites:
-        facts["cite"] = cites
-    return Event(date=date, place=place, extra=facts)
+    if citations:
+        facts["cite"] = [c.text for c in citations]
+    return Event(date=date, place=place, extra=facts, citations=citations, media=media)
 
 
 # Individual events and attributes that become `events:` entries; the second item says whether the line's own
@@ -355,7 +507,8 @@ def _fam_partnerships(rel: dict, other: str) -> list[Partnership]:
     out: list[Partnership] = []
     if "enga" in rel:
         engaged = rel["enga"]
-        engagement = Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"), cite=list(engaged.extra.get("cite", [])))
+        engagement = Partnership(other, "engagement", engaged.date, place=engaged.place, note=engaged.extra.get("note"),
+                                cite=list(engaged.extra.get("cite", [])), citations=engaged.citations, media=engaged.media)
         if "begin" not in rel and "end" in rel:  # a broken engagement: the ending is the engagement's, and nothing followed it
             engagement.end_reason, engagement.end = rel["end"]
             return [engagement]
@@ -368,6 +521,7 @@ def _fam_partnerships(rel: dict, other: str) -> list[Partnership]:
         entry = Partnership(other, kind, start.date if start else None, place=start.place if start else None)
         if start:
             entry.note, entry.cite = start.extra.get("note"), list(start.extra.get("cite", []))
+            entry.citations, entry.media = start.citations, start.media
         if "end" in rel:
             entry.end, entry.end_reason = end, reason
         out.append(entry)
@@ -468,10 +622,16 @@ def _person_from(node: Node, issues: list[Issue], sources: Sources | None = None
     adop_famc: str | None = None
     adop_by: str | None = None
     notes: list[str] = []
+    media: list[MediaRef] = []
     seen: set[str] = set()
     for child in node.children:
         tag = child.tag
-        if tag == "NAME" and "NAME" not in seen:
+        if tag == "OBJE" and sources is not None:
+            refs, rest = sources.media(child)
+            media += refs
+            if rest:
+                extra.append(rest)
+        elif tag == "NAME" and "NAME" not in seen:
             seen.add("NAME")
             given, surname, name_parts = _parse_name(child, extra)
         elif tag == "NAME":
@@ -497,7 +657,8 @@ def _person_from(node: Node, issues: list[Issue], sources: Sources | None = None
             text = child.value.strip()
             life_events.append(
                 LifeEvent(type=kind, date=happened.date, place=happened.place, value=text if text and text.upper() != "Y" else None,
-                          note=happened.extra.get("note"), cite=list(happened.extra.get("cite", [])))
+                          note=happened.extra.get("note"), cite=list(happened.extra.get("cite", [])),
+                          citations=happened.citations, media=happened.media)
             )
         elif tag in _EVENT_TAGS:
             if tag == "ADOP":
@@ -515,6 +676,8 @@ def _person_from(node: Node, issues: list[Issue], sources: Sources | None = None
                         n for n in (text if text and not takes_value and text.upper() not in ("Y", "N") else None, happened.extra.get("note")) if n
                     ) or None,
                     cite=list(happened.extra.get("cite", [])),
+                    citations=happened.citations,
+                    media=happened.media,
                 )
             )
         elif tag == "FAMC":
@@ -559,6 +722,7 @@ def _person_from(node: Node, issues: list[Issue], sources: Sources | None = None
         also=also,
         gedcom_extra=_lines(extra),
         body="\n\n".join(notes),
+        media=media,
     )
     return person, links
 
@@ -580,7 +744,7 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
         elif node.tag == "FAM" and node.xref:
             seen.add((node.tag, node.xref))
             fam_nodes.append(node)
-        elif node.tag in ("SOUR", "NOTE") and node.xref:
+        elif node.tag in ("SOUR", "NOTE", "REPO", "OBJE") and node.xref:
             continue  # counted below, once we know which ones a fact used
         else:
             skipped[node.tag] = skipped.get(node.tag, 0) + 1
@@ -614,6 +778,7 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
     fam_rel: dict[str, dict] = {}
     fam_extra: dict[str, list[Node]] = {}
     fam_roles: dict[str, dict[str, str]] = {}  # family -> {HUSB: person id, WIFE: person id}
+    fam_objects: dict[str, list[Node]] = {}  # family -> its OBJE lines
     for node in fam_nodes:
         xref = node.xref.strip("@")
         extra: list[Node] = []
@@ -646,6 +811,8 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
                 else:
                     issues.append(Issue("W-DANGLING-CHILD", f"{xref}: CHIL {child.value!r} is not a known person"))
                     extra.append(child)
+            elif tag == "OBJE":
+                fam_objects.setdefault(xref, []).append(child)
             elif tag in ("MARR", "ENGA", "DIV", "ANUL"):
                 rel_nodes.setdefault(tag, []).append(child)
             elif _typed_even(child) and normal_type(_typed_even(child)[0]) in _FAM_TYPED and child.value.strip().upper() in ("", "Y"):
@@ -743,6 +910,14 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
         elif len(partners) >= 2 and owner is not None and not fam_children[xref]:
             owner.spouse.append(max(partners))
         extra_nodes = fam_extra[xref]
+        for found_object in fam_objects.get(xref, []):
+            if owner is None or len(partners) < 2:  # a media list belongs to a couple record: with no couple it is set aside
+                extra_nodes.append(found_object)
+                continue
+            refs, rest = sources.media(found_object)
+            owner.couple_media.setdefault(max(partners), []).extend(refs)
+            if rest:
+                extra_nodes.append(rest)
         if extra_nodes:
             block = _lines([Node(0, "FAM", "", f"@{xref}@", extra_nodes)])
             target = owner
@@ -757,10 +932,31 @@ def import_nodes(nodes: list[Node]) -> ImportResult:
                 target.gedcom_extra = "\n".join(filter(None, [target.gedcom_extra, block]))
 
     for node in nodes:  # source and note records no fact used are set aside, as before
-        used = {"SOUR": sources.used, "NOTE": sources.used_notes}.get(node.tag)
+        used = {"SOUR": sources.used, "NOTE": sources.used_notes, "REPO": sources.used_repos, "OBJE": sources.used_objects}.get(node.tag)
         if used is not None and node.xref and node.xref.strip("@") not in used:
             skipped[node.tag] = skipped.get(node.tag, 0) + 1
-    return ImportResult(people=people, families=len(fam_nodes), issues=issues, skipped=skipped)
+    return ImportResult(
+        people=people, families=len(fam_nodes), issues=issues, skipped=skipped,
+        sources=sorted(sources.sources.values(), key=lambda source: source.id),
+        source_extra={sid: _lines(nodes) for sid, nodes in sorted(sources.leftovers.items())},
+    )
+
+
+def _has_media(result: ImportResult) -> bool:
+    """True when anything imported carries `media:`, a shape that needs schema_version 4."""
+    for person in result.people:
+        facts = [*person.events, *person.partnerships, person.birth, person.death]
+        if person.media or any(person.couple_media.values()) or any(fact.media for fact in facts if fact is not None):
+            return True
+    return False
+
+
+def _with_schema_version(text: str, version: int) -> str:
+    """site.yml text saying `schema_version: <version>`, the rest as it was."""
+    line = f"schema_version: {version}"
+    if re.search(r"(?m)^schema_version:", text):
+        return re.sub(r"(?m)^schema_version:.*$", line, text, count=1)
+    return text + ("" if not text or text.endswith("\n") else "\n") + line + "\n"
 
 
 def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str | None:
@@ -777,9 +973,13 @@ def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str |
     existing, load_issues = load_tree(data_dir)
     if existing.people:
         return "the family already has people; import into an empty family (re-import is not supported)"
+    if existing.sources:
+        return "sources.yml already has sources; import into an empty family (re-import is not supported)"
     broken = next((i for i in load_issues if i.code == "E-BAD-FAMILY"), None)
     if broken is not None:  # an unreadable family.yml reads as empty; appending to it would bury the problem
         return f"family.yml cannot be read ({broken.message}); fix it or move it away first"
+    if (result.sources or _has_media(result)) and any(i.code == "E-BAD-SITE-YML" for i in load_issues):
+        return "site.yml cannot be read, and this import needs it to say schema_version: 4; fix it first"
     return None
 
 
@@ -803,7 +1003,13 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
                 couples.setdefault(tuple(sorted((person.id, entry.with_id))), []).append(entry)
         for other in person.spouse:
             couples.setdefault(tuple(sorted((person.id, other))), [])
-    couple_specs = [(a, b, {"events": emit.partnership_events(entries)}) for (a, b), entries in couples.items()]
+    couple_media: dict[tuple[str, str], list] = {}
+    for person in result.people:
+        for other, refs in person.couple_media.items():
+            pair = tuple(sorted((person.id, other)))
+            couples.setdefault(pair, [])
+            couple_media.setdefault(pair, []).extend(refs)
+    couple_specs = [(a, b, {"events": emit.partnership_events(entries), "media": couple_media.get((a, b))}) for (a, b), entries in couples.items()]
     records = emit.family(specs, couple_specs)
     target = data_dir / "family.yml"
     previous = without_empty_root(target.read_text(encoding="utf-8")) if target.exists() else ""
@@ -814,15 +1020,28 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
         for pid, text in sorted(leftovers):
             lines += emit._bio(text, indent="", key=pid)
         writes[data_dir / "archive" / "gedcom-extra.yml"] = "\n".join(lines) + "\n"
+    source_leftovers = [(sid, text) for sid, text in result.source_extra.items() if text]
+    if source_leftovers:
+        lines = ["# GEDCOM lines the import could not map, by source id. Nothing reads this file."]
+        for sid, text in sorted(source_leftovers):
+            lines += emit._bio(text, indent="", key=sid)
+        writes[data_dir / "archive" / "gedcom-extra-sources.yml"] = "\n".join(lines) + "\n"
+    if result.sources:
+        writes[data_dir / "sources.yml"] = emit.sources(result.sources)
+    if result.sources or _has_media(result):
+        site = data_dir / "site.yml"
+        writes[site] = _with_schema_version(site.read_text(encoding="utf-8") if site.exists() else "", 4)
     digest = hashlib.sha256(source).hexdigest()[:8]
     archive = data_dir / "archive" / f"{Path(source_name).stem}-{digest}.ged"
     writes[archive] = source
     write_files(writes)  # all three files or none
-    old_extra = data_dir / "archive" / "gedcom-extra.yml"
-    kept_extra = None
-    if not leftovers and old_extra.exists():
-        # left by an earlier import: export would graft it onto these people, so it moves aside rather than vanishes
-        kept_extra = old_extra.with_name(old_extra.name + ".bak")
-        old_extra.replace(kept_extra)
+    kept = []
+    for name, wrote in (("gedcom-extra.yml", leftovers), ("gedcom-extra-sources.yml", source_leftovers)):
+        old_extra = data_dir / "archive" / name
+        if not wrote and old_extra.exists():
+            # left by an earlier import: export would graft it onto these people or sources, so it moves aside rather than vanishes
+            kept_extra = old_extra.with_name(old_extra.name + ".bak")
+            old_extra.replace(kept_extra)
+            kept.append(str(kept_extra))
     return {"people": len(result.people), "families": result.families, "archive": str(archive),
-            "moved_extra": str(kept_extra) if kept_extra else None}
+            "moved_extras": kept}

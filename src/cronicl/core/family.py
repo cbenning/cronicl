@@ -198,7 +198,7 @@ class _Reader:
             entries = self._events(record, f"{a} + {b}", source)
             owner = f"{a} + {b}: events: "
             details = {id(e): (self._cites(e, owner, source), self._media(e, owner, source)) for e in entries}  # every type, so each is checked
-            partnerships = partnerships_from_events(entries, b, lambda entry: details[id(entry)])
+            partnerships = partnerships_from_events(entries, b, lambda entry, details=details: details[id(entry)])
             media = self._media(record, f"{a} + {b}: ", source)
             note = _text(record.get("note"))
             if note:
