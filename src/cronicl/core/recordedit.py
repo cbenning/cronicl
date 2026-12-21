@@ -18,11 +18,11 @@ from .yamltext import Mapping, Sequence, load_text, locate
 
 LONG = 100  # the longest line the editor writes into a flow mapping
 
-PERSON_ORDER = ("name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "living", "refs", "bio")
-COUPLE_ORDER = ("events", "note")
+PERSON_ORDER = ("name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "media", "living", "refs", "bio")
+COUPLE_ORDER = ("events", "media", "note")
 NAME_ORDER = ("given", "surname", "prefix", "suffix", "nickname", "also")
-VITAL_ORDER = ("date", "place", "note", "cite")
-EVENT_ORDER = ("type", "date", "place", "value", "note", "cite")
+VITAL_ORDER = ("date", "place", "note", "cite", "media")
+EVENT_ORDER = ("type", "date", "place", "value", "note", "cite", "media")
 REFS_ORDER = ("gedcom", "gallery")
 _NESTED_ORDER = {"name": NAME_ORDER, "birth": VITAL_ORDER, "death": VITAL_ORDER, "refs": REFS_ORDER}
 _DICT_KEYS = ("name", "birth", "death", "refs")  # values that are mappings (birth and death may be a bare date)
@@ -582,6 +582,24 @@ def list_add(text: str, path: tuple, item) -> str:
             node = node[step]
         node.setdefault(path[-1], []).append(item)
         return rewrite_record(text, fallback.record, data)
+
+
+def list_add_in_vital(text: str, path: tuple, item) -> str:
+    """`list_add` for a list in `birth` or `death`, which may be missing or a bare date: the mapping is made first."""
+    try:
+        return list_add(text, path, item)
+    except EditRefused:
+        if len(path) != 3 or path[1] not in ("birth", "death"):
+            raise
+        data = record_data(text, path[0])
+        vital = data.get(path[1])
+        if vital is not None and not isinstance(vital, dict):
+            vital = {"date": vital}
+        vital = data[path[1]] = vital or {}
+        if not isinstance(vital.setdefault(path[2], []), list):
+            raise
+        vital[path[2]].append(item)
+        return rewrite_record(text, path[0], data)
 
 
 def _list_add(text: str, path: tuple, item) -> str:

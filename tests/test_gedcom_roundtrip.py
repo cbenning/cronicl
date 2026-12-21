@@ -147,3 +147,150 @@ def test_an_old_extra_file_is_kept_as_a_backup_not_deleted(tmp_path, capsys):
     assert not (tmp_path / "archive" / "gedcom-extra.yml").exists()
     assert (tmp_path / "archive" / "gedcom-extra.yml.bak").read_text(encoding="utf-8") == "a: |\n  1 _X y\n"
     assert "gedcom-extra.yml.bak" in capsys.readouterr().out
+
+
+RICH = """\
+0 HEAD
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Ada /Lovelace/
+1 OBJE
+2 FILE portraits/ada.jpg
+3 FORM jpeg
+3 TITL Portrait
+1 BIRT
+2 DATE 10 DEC 1815
+2 SOUR @S1@
+3 PAGE folio 12
+3 NOTE faint
+3 QUAY 3
+3 OBJE
+4 FILE scans/birth.pdf
+2 SOUR Plain register
+1 RESI
+2 SOUR @S2@
+3 PAGE 4
+0 @I2@ INDI
+1 NAME Will /King/
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I1@
+1 MARR
+2 DATE 1835
+2 OBJE
+3 FILE certs/marriage.pdf
+1 OBJE
+2 FILE https://example.org/wedding
+0 @S1@ SOUR
+1 TITL 1851 Census
+1 AUTH Clerk
+1 PUBL HO 107
+1 REPO @R1@
+1 NOTE Seen 2026
+1 OBJE
+2 FILE sources/census.pdf
+1 DATA
+2 EVEN BIRT
+0 @S2@ SOUR
+1 TITL Parish register
+1 REPO @R1@
+0 @R1@ REPO
+1 NAME The National Archives
+0 TRLR
+"""
+
+
+def shape(tree):
+    """Everything about sources, citations and media that a trip must keep, by person."""
+
+    def facts(ada):
+        return [ada.birth, *ada.events]
+
+    return {
+        "sources": sorted((s.title, s.author, s.publication, s.repository, s.note, [f.file for f in s.files]) for s in tree.sources.values()),
+        "cites": {
+            pid: [[(c.text, c.source and tree.sources[c.source].title, c.page, c.note, [m.file for m in c.media]) for c in f.citations] for f in facts(p) if f]
+            for pid, p in tree.people.items()
+        },
+        "media": {pid: ([(m.file, m.url, m.title) for m in p.media], {o: [m.file or m.url for m in refs] for o, refs in p.couple_media.items()},
+                        [[m.file for m in f.media] for f in facts(p) if f] + [[m.file for m in e.media] for e in p.partnerships]) for pid, p in tree.people.items()},
+    }
+
+
+def test_sources_round_trip_without_loss(tmp_path):
+    trees = trip(tmp_path, RICH)
+    assert trees[0].schema_version == 4 and len(trees[0].sources) == 2
+    assert shape(trees[1]) == shape(trees[0]) and shape(trees[2]) == shape(trees[0])
+    census = next(s for s in trees[2].sources.values() if s.title == "1851 Census")
+    assert census.repository == "The National Archives" and census.gedcom_id
+
+
+def test_what_was_set_aside_of_a_source_survives_every_trip_and_of_a_citation_the_first(tmp_path):
+    trip(tmp_path, RICH)
+    for n in range(3):
+        assert "EVEN BIRT" in (tmp_path / f"t{n}" / "archive" / "gedcom-extra-sources.yml").read_text()
+    for n in range(2):  # a citation's lines are written back under the right SOUR; the next import keeps them as unmapped text
+        assert "QUAY 3" in (tmp_path / f"t{n}" / "archive" / "gedcom-extra.yml").read_text()
+
+
+def test_a_plain_text_cite_survives_a_round_trip_as_plain_text(tmp_path):
+    trees = trip(tmp_path, HEAD + PERSON + "1 BIRT\n2 DATE 1900\n2 SOUR @S1@\n0 @S1@ SOUR\n1 TITL Parish book\n0 TRLR\n")
+    for tree in trees:
+        assert tree.sources == {} and tree.people["pilgrim-pat"].birth.extra["cite"] == ["Parish book"]
+
+
+SOURCED = HEAD + "0 @I1@ INDI\n1 NAME A /B/\n1 BIRT\n2 SOUR @S1@\n3 PAGE 1\n{cite}0 @S1@ SOUR\n1 TITL T\n{source}{objects}0 TRLR\n"
+
+
+def export_text(tmp_path, ged):
+    from gedcom_check import problems
+
+    folder = tmp_path / "x"
+    folder.mkdir()
+    (folder / "in.ged").write_text(ged, encoding="utf-8")
+    assert main(["import-gedcom", str(folder / "in.ged"), "--dir", str(folder), "--apply"]) == 0
+    out = folder / "out.ged"
+    main(["export-gedcom", "--dir", str(folder), "--out", str(out), "--include-living"])
+    text = out.read_text(encoding="utf-8")
+    assert problems(text) == []
+    return text, folder
+
+
+def test_leftovers_of_an_object_record_stay_under_it_at_the_right_level(tmp_path):
+    objects = "0 @O1@ OBJE\n1 FILE a.png\n2 _CROP 1\n1 NOTE keep me\n1 _FOO bar\n"
+    text, _ = export_text(tmp_path, SOURCED.format(cite="3 OBJE @O1@\n", source="", objects=objects))
+    lines = text.splitlines()
+    at = next(i for i, line in enumerate(lines) if line.endswith("OBJE") and line.startswith("3 _"))
+    assert lines[at:at + 5] == ["3 _OBJE", "4 FILE a.png", "5 _CROP 1", "4 NOTE keep me", "4 _FOO bar"]
+    assert text.count("FILE a.png") == 2  # once as the file, once kept with the lines that came with it
+
+
+def test_children_of_an_object_pointer_are_set_aside(tmp_path):
+    objects = "0 @O1@ OBJE\n1 FILE a.png\n"
+    ged = SOURCED.format(cite="3 OBJE @O1@\n4 _PRIM Y\n", source="", objects=objects)
+    text, folder = export_text(tmp_path, ged)
+    assert "_PRIM Y" in text and "_PRIM Y" in (folder / "archive" / "gedcom-extra.yml").read_text()
+
+
+def test_leftovers_of_a_source_level_object_stay_at_the_right_level(tmp_path):
+    text, _ = export_text(tmp_path, SOURCED.format(cite="", source="1 OBJE @O1@\n", objects="0 @O1@ OBJE\n1 FILE a.png\n1 _FOO bar\n"))
+    assert "\n1 _OBJE\n2 _FOO bar\n" in text
+
+
+def test_a_dropped_extra_block_leaves_no_blank_line(tmp_path):
+    text, _ = export_text(tmp_path, SOURCED.format(cite="", source="1 OBJE @NOPE@\n", objects=""))
+    assert "" not in text.splitlines()
+
+
+def test_a_second_repository_under_a_source_keeps_its_name(tmp_path):
+    ged = SOURCED.format(cite="", source="1 REPO @R1@\n1 REPO @R2@\n", objects="0 @R1@ REPO\n1 NAME First\n0 @R2@ REPO\n1 NAME Second\n")
+    text, folder = export_text(tmp_path, ged)
+    assert "First" in text and "Second" in text
+    assert load_tree(folder)[0].sources["t"].repository == "First"
+
+
+def test_each_file_keeps_its_own_title(tmp_path):
+    objects = "0 @O1@ OBJE\n1 TITL outer\n1 FILE a.png\n2 TITL inner\n1 FILE b.png\n"
+    _, folder = export_text(tmp_path, SOURCED.format(cite="3 OBJE @O1@\n", source="", objects=objects))
+    birth = load_tree(folder)[0].people["b-a"].birth.citations[0]
+    assert [(m.file, m.title) for m in birth.media] == [("a.png", "inner"), ("b.png", "outer")]

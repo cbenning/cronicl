@@ -1,0 +1,3 @@
+# expect: W-SOURCE-UNUSED@sources.yml:1
+ada:
+  name: {given: Ada}

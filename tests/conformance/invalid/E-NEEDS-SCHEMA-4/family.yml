@@ -1,0 +1,4 @@
+# expect: E-NEEDS-SCHEMA-4@4
+ada:
+  name: {given: Ada}
+  media: ["https://example.org/a"]

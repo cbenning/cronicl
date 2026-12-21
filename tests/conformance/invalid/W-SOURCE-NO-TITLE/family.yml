@@ -1,0 +1,4 @@
+# expect: W-SOURCE-NO-TITLE@sources.yml:1
+ada:
+  name: {given: Ada}
+  birth: {cite: {source: census}}

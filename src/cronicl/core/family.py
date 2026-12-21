@@ -12,7 +12,9 @@ from pathlib import Path
 from .dates import bounds, parse_span, plain_form
 from .issues import Issue
 from .model import Event, LifeEvent, Partnership, Person
+from .sources import Citation, MediaRef, Source, parse_cites, parse_media
 from .textvalues import normal_type, parse_bool
+from .textvalues import text_of as _text
 from .yamltext import Mapping, Sequence, load_text
 
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -38,12 +40,6 @@ def has_family(data_dir: Path) -> bool:
     return (data_dir / "family.yml").exists() or (data_dir / "family").is_dir()
 
 
-def _text(value) -> str | None:
-    if isinstance(value, str):
-        return value.strip() or None
-    return None
-
-
 def _texts(value) -> list[str]:
     if isinstance(value, str):
         return [value.strip()] if value.strip() else []
@@ -53,8 +49,9 @@ def _texts(value) -> list[str]:
 
 
 class _Reader:
-    def __init__(self, data_dir: Path):
+    def __init__(self, data_dir: Path, sources: dict[str, Source] | None = None):
         self.data_dir = data_dir
+        self.sources = sources or {}
         self.issues: list[Issue] = []
         self.people: dict[str, Person] = {}
         self.couples: list[tuple] = []  # (a, b, record, source, line)
@@ -62,6 +59,13 @@ class _Reader:
 
     def problem(self, code: str, message: str, source: str, line: int | None = None) -> None:
         self.issues.append(Issue(code, message, source, line))
+
+    # ---- citations and media -----------------------------------------------------------------------------------
+    def _cites(self, mapping: Mapping, owner: str, source: str) -> list[Citation]:
+        return parse_cites(mapping.get("cite"), self.sources, self.issues, owner, source, mapping.lines.get("cite"))
+
+    def _media(self, mapping: Mapping, owner: str, source: str) -> list[MediaRef]:
+        return parse_media(mapping.get("media"), self.issues, owner, source, mapping.lines.get("media"))
 
     # ---- one dated fact or event -------------------------------------------------------------------------------
     def _vital(self, record: Mapping, key: str, pid: str, source: str):
@@ -73,7 +77,12 @@ class _Reader:
             return Event(date=text) if text else None
         if isinstance(value, Mapping):
             event = Event(date=_text(value.get("date")), place=_text(value.get("place")))
-            event.extra = {k: v for k, v in value.items() if k not in ("date", "place")}
+            owner = f"{pid}: {key}: "
+            event.extra = {k: v for k, v in value.items() if k not in ("date", "place", "media")}
+            event.citations = self._cites(value, owner, source)
+            if "cite" in event.extra:
+                event.extra["cite"] = [c.text for c in event.citations]
+            event.media = self._media(value, owner, source)
             return event if not event.is_empty() else None
         self.problem("E-RECORD-SHAPE", f"{pid}: {key} must be a date or a mapping (date, place, note, cite)", source, record.lines.get(key))
         return None
@@ -124,8 +133,9 @@ class _Reader:
             else:
                 self.problem("E-RECORD-SHAPE", f"{pid}: adoptive-parents must be a list of person ids", source, record.lines.get("adoptive-parents"))
         for entry in self._events(record, pid, source):
-            person.events.append(self._life_event(entry))
+            person.events.append(self._life_event(entry, pid, source))
         person.portrait = _text(record.get("portrait"))
+        person.media = self._media(record, f"{pid}: ", source)
         living = record.get("living")
         if isinstance(living, str):
             person.living_text = living.strip()
@@ -137,12 +147,11 @@ class _Reader:
             person.gallery_id = _text(refs.get("gallery"))
         bio = record.get("bio")
         person.body = bio.strip("\n") if isinstance(bio, str) else ""
-        known = {"name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "living", "refs", "bio"}
+        known = {"name", "sex", "birth", "death", "parents", "adoptive-parents", "events", "portrait", "media", "living", "refs", "bio"}
         person.extra = {k: v for k, v in record.items() if k not in known}
         self.people[pid] = person
 
-    @staticmethod
-    def _life_event(entry: Mapping) -> LifeEvent:
+    def _life_event(self, entry: Mapping, pid: str, source: str) -> LifeEvent:
         event = LifeEvent(type=_text(entry.get("type")) or "")
         date = _text(entry.get("date"))
         span = parse_span(date) if date else None
@@ -151,8 +160,11 @@ class _Reader:
         else:
             event.date = date
         event.place, event.value, event.note = _text(entry.get("place")), _text(entry.get("value")), _text(entry.get("note"))
-        event.cite = _texts(entry.get("cite"))
-        event.extra = {k: v for k, v in entry.items() if k not in ("type", "date", "place", "value", "note", "cite")}
+        owner = f"{pid}: events: "
+        event.citations = self._cites(entry, owner, source)
+        event.cite = [c.text for c in event.citations]
+        event.media = self._media(entry, owner, source)
+        event.extra = {k: v for k, v in entry.items() if k not in ("type", "date", "place", "value", "note", "cite", "media")}
         return event
 
     def couple(self, key: str, match, record, source: str, line: int) -> None:
@@ -184,7 +196,10 @@ class _Reader:
                 self.problem("E-DANGLING-REF", f"{a} + {b}: {missing[0]} is not a person in the family", source, line)
                 continue
             entries = self._events(record, f"{a} + {b}", source)
-            partnerships = partnerships_from_events(entries, b)
+            owner = f"{a} + {b}: events: "
+            details = {id(e): (self._cites(e, owner, source), self._media(e, owner, source)) for e in entries}  # every type, so each is checked
+            partnerships = partnerships_from_events(entries, b, lambda entry, details=details: details[id(entry)])
+            media = self._media(record, f"{a} + {b}: ", source)
             note = _text(record.get("note"))
             if note:
                 if partnerships:
@@ -193,29 +208,39 @@ class _Reader:
                     partnerships.append(Partnership(with_id=b, note=note))
             first = self.people[a]
             first.couple_records.append((b, record, source, line))
+            if media:
+                first.couple_media[b] = media
             if partnerships:
                 first.partnerships.extend(partnerships)
             else:
                 first.spouse.append(b)
 
 
-def partnerships_from_events(entries, other: str) -> list[Partnership]:
+def partnerships_from_events(entries, other: str, details=None) -> list[Partnership]:
     """A couple's events (mappings with type, date, place, note, cite) as the Partnerships the model carries.
 
     Events are taken in date order (undated ones keep their written place). A beginning event starts a partnership; an
     ending event closes the latest open one, or makes a partnership of its own when nothing is open; a divorce or
     annulment straight after a separation ends the separated one. Types are read in any case, with spaces or
-    underscores as hyphens; types that begin or end nothing (a residence) are not read here.
+    underscores as hyphens; types that begin or end nothing (a residence) are not read here. `details(entry)` gives an
+    entry's (citations, media); without it only the plain text of `cite` is read.
     """
+
+    def read(entry) -> tuple[list[Citation], list[MediaRef]]:
+        if details is not None:
+            return details(entry)
+        return [Citation(text=text) for text in _texts(entry.get("cite"))], []
+
     entries = [e for e in entries if normal_type(e.get("type")) in BEGIN + END]
     partnerships: list[Partnership] = []
     separated: Partnership | None = None  # what the event just read ended by separation, if it did
     for entry in _in_date_order(entries):
         kind, date = normal_type(entry.get("type")), _text(entry.get("date"))
+        citations, media = read(entry)
         if kind in BEGIN:
             partnerships.append(
                 Partnership(with_id=other, type=kind, start=date, place=_text(entry.get("place")), note=_text(entry.get("note")),
-                            cite=_texts(entry.get("cite")))
+                            cite=[c.text for c in citations], citations=citations, media=media)
             )
             separated = None
             continue
@@ -230,7 +255,10 @@ def partnerships_from_events(entries, other: str) -> list[Partnership]:
         target.end_reason = kind if kind in ("divorce", "annulment", "separation") else None
         target.place = target.place or (None if target.start else _text(entry.get("place")))
         target.note = target.note or _text(entry.get("note"))
-        target.cite = target.cite or _texts(entry.get("cite"))
+        if target is separated:  # the final ending speaks for itself: the separation's evidence is not copied onto it
+            target.end_citations, target.end_media = citations, media
+        else:
+            target.end_citations, target.end_media = target.end_citations + citations, target.end_media + media
         separated = target if kind == "separation" else None
     return partnerships
 
@@ -255,9 +283,9 @@ def _in_date_order(entries: list[Mapping]) -> list[Mapping]:
     return out
 
 
-def read_family(data_dir: Path) -> tuple[list[Person], list[Issue]]:
+def read_family(data_dir: Path, sources: dict[str, Source] | None = None) -> tuple[list[Person], list[Issue]]:
     data_dir = Path(data_dir)
-    reader = _Reader(data_dir)
+    reader = _Reader(data_dir, sources)
     single, folder = data_dir / "family.yml", data_dir / "family"
     if single.exists() and folder.is_dir():
         reader.problem("E-BAD-FAMILY", "both family.yml and a family/ folder exist; keep one of them", "family.yml")
@@ -282,9 +310,9 @@ def read_family(data_dir: Path) -> tuple[list[Person], list[Issue]]:
     return list(reader.people.values()), reader.issues
 
 
-def read_family_texts(files: dict[str, str], data_dir: Path = Path(".")) -> tuple[list[Person], list[Issue]]:
+def read_family_texts(files: dict[str, str], data_dir: Path = Path("."), sources: dict[str, Source] | None = None) -> tuple[list[Person], list[Issue]]:
     """The same as `read_family`, from the text of each file (`family.yml`, or `family/x.yml`) instead of from disk."""
-    reader = _Reader(Path(data_dir))
+    reader = _Reader(Path(data_dir), sources)
     if "family.yml" in files and any(name.startswith("family/") for name in files):
         reader.problem("E-BAD-FAMILY", "both family.yml and a family/ folder exist; keep one of them", "family.yml")
         return [], reader.issues

@@ -52,8 +52,14 @@ class Family:
         self.data_dir = Path(data_dir)
         self.site_text, self.files = site_text, files
         self.today = today or date.today()
-        self.tree, load = load_tree_from_texts(site_text, files, self.data_dir)
-        self.issues: list[Issue] = check_all(self.tree, load)
+        sources = self.data_dir / "sources.yml"  # the editor does not change sources yet, so it is read as it is on disk
+        try:
+            sources_text, unreadable = (sources.read_text(encoding="utf-8") if sources.is_file() else None), []
+        except (OSError, UnicodeDecodeError) as exc:
+            sources_text, unreadable = None, [Issue("E-BAD-SOURCES", f"cannot read sources.yml: {type(exc).__name__}", "sources.yml")]
+        self.tree, load = load_tree_from_texts(site_text, files, self.data_dir, sources_text)
+        self.tree.sources_broken = self.tree.sources_broken or bool(unreadable)
+        self.issues: list[Issue] = check_all(self.tree, load + unreadable)
         privacy = (self.tree.site or {}).get("privacy")
         self.cutoff = (parse_int(privacy.get("cutoff_years")) if isinstance(privacy, dict) else None) or 100
         self._owners = self._owners_by_line()

@@ -1,0 +1,12 @@
+parish-st-george:
+  title: Parish register, St George Hanover Square
+  repository: London Metropolitan Archives
+  publication: P89/GEO1
+  links: ["https://example.org/records/p89-geo1"]
+death-cert-ada:
+  title: Death certificate, Ada Lovelace
+  author: General Register Office
+  note: Bought 2026
+  publish: false
+  refs: {gedcom: S2}
+  x-shelf: B4

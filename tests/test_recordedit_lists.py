@@ -10,6 +10,7 @@ from cronicl.core.recordedit import (
     add_person_record,
     couple_key,
     list_add,
+    list_add_in_vital,
     list_remove,
     list_replace,
     record_text,
@@ -233,3 +234,16 @@ def test_adding_under_a_value_that_is_not_a_mapping_is_refused(parent):
         list_add(text, ("bob", key, "cite"), "src")
     with pytest.raises(EditRefused):
         set_value_any(text, ("bob", key, "cite"), ["src"])
+
+
+@pytest.mark.parametrize("birth", ["", "  birth: 1900\n", "  birth: {date: 1900}\n"])
+def test_a_media_list_can_be_added_to_a_birth_that_is_missing_or_a_bare_date(birth):
+    text = "a:\n  name: {given: A}\n" + birth
+    out = list_add_in_vital(text, ("a", "birth", "media"), "x.jpg")
+    assert "media: [x.jpg]" in out or "- x.jpg" in out
+    assert ("date: 1900" in out) == ("1900" in birth) and out.count("name") == 1
+
+
+def test_a_media_list_in_a_birth_that_has_a_text_media_is_refused():
+    with pytest.raises(EditRefused):
+        list_add_in_vital("a:\n  birth: {media: x.jpg}\n", ("a", "birth", "media"), "y.jpg")

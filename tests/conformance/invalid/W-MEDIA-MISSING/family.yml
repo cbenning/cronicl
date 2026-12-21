@@ -1,0 +1,5 @@
+# expect: W-MEDIA-MISSING@5
+ada:
+  name: {given: Ada}
+  media:
+    - scans/gone.pdf

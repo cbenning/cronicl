@@ -10,9 +10,18 @@ def test_missing_site_yml_is_a_warning(tmp_path):
 
 
 def test_site_yml_schema_version_is_checked(tmp_path, write):
-    write(tmp_path, "site.yml", "schema_version: 4\n")
+    write(tmp_path, "site.yml", "schema_version: 5\n")
     _, issues = load_site(tmp_path)
     assert "E-SCHEMA-VERSION" in [i.code for i in issues]
+
+
+@pytest.mark.parametrize(("text", "version"), [("schema_version: 4\n", 4), ("schema_version: 3\n", 3), ("title: T\n", 3)])
+def test_tree_reads_the_schema_version_and_a_missing_one_means_3(tmp_path, write, write_family, text, version):
+    write_family(tmp_path, "smith-bob:\n  name: {given: Bob, surname: Smith}\n")
+    write(tmp_path, "site.yml", text)
+    tree, issues = load_tree(tmp_path)
+    assert tree.schema_version == version and tree.data_dir == tmp_path
+    assert "E-SCHEMA-VERSION" not in [i.code for i in issues]
 
 
 def test_site_yml_values_stay_text(tmp_path, write):
@@ -23,7 +32,7 @@ def test_site_yml_values_stay_text(tmp_path, write):
     assert site["privacy"]["cutoff_years"] == "100" and site["schema_version"] == "3"
 
 
-@pytest.mark.parametrize("version", ["4", "[1]", "abc"])
+@pytest.mark.parametrize("version", ["5", "2", "[1]", "abc"])
 def test_a_bad_schema_version_is_an_error(tmp_path, write, version):
     write(tmp_path, "site.yml", f"schema_version: {version}\n")
     _, issues = load_site(tmp_path)

@@ -68,7 +68,34 @@ def _flow(pairs: list[tuple[str, str]]) -> str:
     return "{" + ", ".join(f"{key}: {value}" for key, value in pairs) + "}"
 
 
-def _fact(date=None, place=None, note=None, cite=None, extra=None) -> list[tuple[str, str]]:
+def _media_item(ref) -> str:
+    """A media entry (a MediaRef): bare text, or a mapping when it has a title."""
+    value = ref.file or ref.url
+    return _flow([("file" if ref.file else "url", quote(value)), ("title", quote(ref.title))]) if ref.title else quote(value)
+
+
+def _media_list(refs) -> str:
+    return "[" + ", ".join(_media_item(ref) for ref in refs) + "]"
+
+
+def _cite_item(item) -> str:
+    """A citation: plain text, or a mapping (source, page, note, media) of a structured one."""
+    if isinstance(item, str):
+        return quote(item)
+    pairs = [(key, quote(item[key])) for key in ("source", "page", "note") if item.get(key)]
+    if item.get("media"):
+        pairs.append(("media", _media_list(item["media"])))
+    return _flow(pairs)
+
+
+def _cite_value(cite) -> str | None:
+    cites = [cite] if isinstance(cite, (str, dict)) else list(cite or [])
+    if not cites:
+        return None
+    return _cite_item(cites[0]) if len(cites) == 1 else "[" + ", ".join(_cite_item(c) for c in cites) + "]"
+
+
+def _fact(date=None, place=None, note=None, cite=None, extra=None, media=None) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     if date:
         pairs.append(("date", quote(date)))
@@ -76,9 +103,10 @@ def _fact(date=None, place=None, note=None, cite=None, extra=None) -> list[tuple
         pairs.append(("place", quote(place)))
     if note:
         pairs.append(("note", quote(note)))
-    cites = [cite] if isinstance(cite, str) else list(cite or [])
-    if cites:
-        pairs.append(("cite", quote(cites[0]) if len(cites) == 1 else "[" + ", ".join(quote(c) for c in cites) + "]"))
+    if cite := _cite_value(cite):
+        pairs.append(("cite", cite))
+    if media:
+        pairs.append(("media", _media_list(media)))
     for key, value in (extra or {}).items():
         pairs.append((key, _any(value)))
     return pairs
@@ -137,10 +165,10 @@ def event_pairs(entry: dict) -> list[tuple[str, str]]:
     for key in ("place", "value", "note"):
         if entry.get(key):
             pairs.append((key, quote(entry[key])))
-    cites = entry.get("cite")
-    cites = [cites] if isinstance(cites, str) else list(cites or [])
-    if cites:
-        pairs.append(("cite", quote(cites[0]) if len(cites) == 1 else "[" + ", ".join(quote(c) for c in cites) + "]"))
+    if cite := _cite_value(entry.get("cite")):
+        pairs.append(("cite", cite))
+    if entry.get("media"):
+        pairs.append(("media", _media_list(entry["media"])))
     for key, value in (entry.get("extra") or {}).items():
         pairs.append((key, _any(value)))
     return pairs
@@ -191,6 +219,8 @@ def person(pid: str, spec: dict) -> str:
     lines += _events(spec.get("events") or [])
     if spec.get("portrait"):
         lines.append(f"  portrait: {quote(spec['portrait'], flow=False)}")
+    if spec.get("media"):
+        lines.append(f"  media: {_media_list(spec['media'])}")
     if spec.get("living"):
         lines.append("  living: true")
     refs = [(k, quote(spec["refs"][k])) for k in ("gedcom", "gallery") if (spec.get("refs") or {}).get(k)]
@@ -203,18 +233,39 @@ def person(pid: str, spec: dict) -> str:
 
 
 def couple(a: str, b: str, spec: dict | None = None) -> str:
-    """One couple record (`a + b`, ids sorted). `spec` keys: events (list of entries), note, x."""
+    """One couple record (`a + b`, ids sorted). `spec` keys: events (list of entries), media, note, x."""
     a, b = sorted((a, b))
     spec = spec or {}
-    entries, note, extras = spec.get("events") or [], spec.get("note"), spec.get("x") or {}
-    if not (entries or note or extras):
+    entries, note, extras, media = spec.get("events") or [], spec.get("note"), spec.get("x") or {}, spec.get("media")
+    if not (entries or note or extras or media):
         return f"{a} + {b}: {{}}\n"
     lines = [f"{a} + {b}:"] + _events(entries)
+    if media:
+        lines.append(f"  media: {_media_list(media)}")
     if note:
         lines.append(f"  note: {quote(note, flow=False)}")
     for key, value in extras.items():
         lines.append(f"  {key}: {_any(value)}")
     return "\n".join(lines) + "\n"
+
+
+def sources(items) -> str:
+    """The whole `sources.yml`: one record for each source (model `Source`), in the order given."""
+    blocks = []
+    for source in items:
+        lines = [f"{source.id}:"]
+        for key in ("title", "author", "publication", "repository"):
+            if getattr(source, key):
+                lines.append(f"  {key}: {quote(getattr(source, key), flow=False)}")
+        if source.note:
+            lines.append(f"  note: {quote(source.note, flow=False)}")
+        for key, refs in (("files", source.files), ("links", source.links)):
+            if refs:
+                lines.append(f"  {key}: {_media_list(refs)}")
+        if source.gedcom_id:
+            lines.append(f"  refs: {_flow([('gedcom', quote(source.gedcom_id))])}")
+        blocks.append("\n".join(lines) + "\n")
+    return "\n".join(blocks)
 
 
 def family(people: list[tuple[str, dict]], couples: list[tuple[str, str, dict]], header: str = "") -> str:
@@ -234,6 +285,15 @@ def family(people: list[tuple[str, dict]], couples: list[tuple[str, str, dict]],
     return (header.rstrip("\n") + "\n\n" if header else "") + body
 
 
+def cite_spec(citations, texts) -> list:
+    """The `cite` of an emit spec: a mapping for each structured citation, the text for a plain one."""
+    if not citations:
+        return list(texts or [])
+    return [
+        c.text if c.source is None else {"source": c.source, "page": c.page, "note": c.note, "media": c.media} for c in citations
+    ]
+
+
 def spec_from_person(p) -> dict:
     """The emit spec of a model `Person` (as the GEDCOM importer produces it)."""
 
@@ -241,20 +301,21 @@ def spec_from_person(p) -> dict:
         if event is None:
             return None
         extra = dict(event.extra)
-        note, cite = extra.pop("note", None), extra.pop("cite", None)
+        note, texts = extra.pop("note", None), extra.pop("cite", None)
+        cite = cite_spec(event.citations, texts)
         date = to_modern(event.date)
-        only_date = date and not (event.place or note or cite or extra)
+        only_date = date and not (event.place or note or cite or extra or event.media)
         if only_date:
             return date
-        if not (date or event.place or note or cite or extra):
+        if not (date or event.place or note or cite or extra or event.media):
             return "unknown" if empty_means_unknown else None  # `DEAT Y`: died, nothing else known
-        return {"date": date, "place": event.place, "note": note, "cite": cite, "extra": extra}
+        return {"date": date, "place": event.place, "note": note, "cite": cite, "extra": extra, "media": event.media}
 
     events = []
     for e in p.events:
         events.append(
             {"type": e.type, "date": to_modern(e.date), "start": to_modern(e.start), "end": to_modern(e.end), "place": e.place, "value": e.value,
-             "note": e.note, "cite": e.cite, "extra": e.extra}
+             "note": e.note, "cite": cite_spec(e.citations, e.cite), "extra": e.extra, "media": e.media}
         )
     return {
         "name": {"given": p.given, "surname": p.surname, "prefix": p.prefix, "suffix": p.suffix, "nickname": p.nickname,
@@ -266,6 +327,7 @@ def spec_from_person(p) -> dict:
         "adoptive_parents": list(p.adoptive_parents),
         "events": events,
         "portrait": p.portrait,
+        "media": p.media,
         "living": p.living is True,
         "refs": {"gedcom": p.gedcom_id, "gallery": p.gallery_id},
         "x": dict(p.extra),
@@ -282,10 +344,12 @@ def partnership_events(partnerships) -> list[dict]:
     events: list[dict] = []
     for p in sorted(partnerships, key=key):
         kind = p.type if p.type and p.type != "unknown" else "partnership"
-        events.append({"type": kind, "date": to_modern(p.start), "place": p.place, "note": p.note, "cite": list(getattr(p, "cite", []) or [])})
+        events.append(
+            {"type": kind, "date": to_modern(p.start), "place": p.place, "note": p.note, "cite": cite_spec(p.citations, p.cite), "media": p.media}
+        )
         if p.end is not None:
-            events.append({"type": p.end_reason or "end", "date": to_modern(p.end)})
+            events.append({"type": p.end_reason or "end", "date": to_modern(p.end), "cite": cite_spec(p.end_citations, []), "media": p.end_media})
     return events
 
 
-__all__ = ["quote", "needs_escape", "has_unprintable", "person", "couple", "family", "spec_from_person", "event_pairs", "partnership_events", "parse_span"]
+__all__ = ["quote", "needs_escape", "has_unprintable", "person", "couple", "family", "sources", "cite_spec", "spec_from_person", "event_pairs", "partnership_events", "parse_span"]

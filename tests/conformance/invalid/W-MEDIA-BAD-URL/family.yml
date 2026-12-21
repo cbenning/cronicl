@@ -1,0 +1,5 @@
+# expect: W-MEDIA-BAD-URL@5
+ada:
+  name: {given: Ada}
+  media:
+    - {url: "javascript:alert(1)"}

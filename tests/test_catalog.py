@@ -56,7 +56,7 @@ def test_event_types_have_descriptions_and_cover_the_importer():
 
 def test_fields_for_lists_what_a_record_can_take_without_event_subfields():
     person = {f.path for f in fields_for("person")}
-    assert {"name.nickname", "sex", "birth", "death", "parents", "events", "bio", "living", "portrait", "refs.gedcom"} <= person
+    assert {"name.nickname", "sex", "birth", "death", "parents", "events", "bio", "living", "portrait", "media", "refs.gedcom"} <= person
     assert not any("[]" in p for p in person)
     couple = {f.path for f in fields_for("couple")}
-    assert couple == {"events", "note"}
+    assert couple == {"events", "note", "media"}

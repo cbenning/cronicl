@@ -25,13 +25,13 @@ from .core.living import is_living
 from .site.settings import privacy_settings
 from .core.relations import build_relations
 from .site.render import OutputRefused, build_site, clears, dumps
-from .core.schema import FAMILY_SCHEMA
+from .core.schema import FAMILY_SCHEMA, SOURCES_SCHEMA
 from .core.search import search_people
 from .core.store import load_tree
 
 SITE_YML = """\
 title: Family Tree
-schema_version: 3
+schema_version: 4
 privacy:
   living: full          # full (default: nothing hidden) | placeholder | hidden -- redaction is opt-in
   cutoff_years: 100
@@ -148,8 +148,8 @@ def cmd_import(args) -> int:
         return 0
     summary = write_import_family(result, Path(args.dir), data, source.name)
     print(f"wrote {summary['people']} people; archived source at {summary['archive']}")
-    if summary.get("moved_extra"):
-        print(f"the lines an earlier import set aside no longer match these people; moved to {summary['moved_extra']}")
+    for moved in summary["moved_extras"]:
+        print(f"the lines an earlier import set aside no longer match this family; moved to {moved}")
     return 0
 
 
@@ -252,7 +252,7 @@ def _cmd_edit_family(args) -> int:
 
 
 def cmd_export_gedcom(args) -> int:
-    from .core.gedcom_export import export_gedcom, read_gedcom_extra
+    from .core.gedcom_export import export_gedcom, read_gedcom_extra, read_gedcom_extra_sources
 
     root = Path(args.dir)
     tree, load_issues = load_tree(root)
@@ -266,15 +266,17 @@ def cmd_export_gedcom(args) -> int:
         print(f"error: {out} already exists; remove it or choose another name", file=sys.stderr)
         return 2
     privacy = privacy_settings(tree.site)
-    extra_file = root / "archive" / "gedcom-extra.yml"
-    try:
-        extra = {} if args.no_extra or not extra_file.is_file() else read_gedcom_extra(extra_file.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"error: cannot read {extra_file}: {getattr(exc, 'strerror', None) or exc}; fix it or use --no-extra", file=sys.stderr)
-        return 2
+    extras = []
+    for name, read in (("gedcom-extra.yml", read_gedcom_extra), ("gedcom-extra-sources.yml", read_gedcom_extra_sources)):
+        extra_file = root / "archive" / name
+        try:
+            extras.append({} if args.no_extra or not extra_file.is_file() else read(extra_file.read_text(encoding="utf-8")))
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"error: cannot read {extra_file}: {getattr(exc, 'strerror', None) or exc}; fix it or use --no-extra", file=sys.stderr)
+            return 2
     text, issues = export_gedcom(
-        tree, mode=privacy.living, cutoff=privacy.cutoff_years, places=_place_coords(tree.site), extra=extra,
-        include_living=args.include_living,
+        tree, mode=privacy.living, cutoff=privacy.cutoff_years, places=_place_coords(tree.site), extra=extras[0],
+        include_living=args.include_living, source_extra=extras[1],
     )
     if args.include_living and privacy.living != "full":
         print("WARNING --include-living: living people are exported in full", file=sys.stderr)
@@ -398,7 +400,7 @@ def cmd_search(args) -> int:
 
 
 def cmd_schema(args) -> int:
-    print(dumps(FAMILY_SCHEMA), end="")
+    print(dumps(SOURCES_SCHEMA if args.which == "sources" else FAMILY_SCHEMA), end="")
     return 0
 
 
@@ -480,7 +482,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export-gedcom", parents=[common], help="write the family as a GEDCOM 5.5.1 file (read-only on your data)")
     p.add_argument("--out", help="write to this new file instead of standard output")
     p.add_argument("--include-living", action="store_true", help="export living people in full even if privacy.living hides them")
-    p.add_argument("--no-extra", action="store_true", help="leave out the lines the importer set aside in archive/gedcom-extra.yml")
+    p.add_argument("--no-extra", action="store_true", help="leave out the lines the importer set aside in archive/gedcom-extra.yml and gedcom-extra-sources.yml")
     p.add_argument("--ignore-errors", action="store_true", help="export even if check reports errors")
     p.set_defaults(func=cmd_export_gedcom)
 
@@ -506,7 +508,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ignore-errors", action="store_true")
     p.set_defaults(func=cmd_serve)
 
-    p = sub.add_parser("schema", help="print the JSON Schema for family.yml")
+    p = sub.add_parser("schema", help="print the JSON Schema for family.yml (or for sources.yml)")
+    p.add_argument("which", nargs="?", choices=("family", "sources"), default="family", help="which file's schema (default: family)")
     p.set_defaults(func=cmd_schema)
     return parser
 

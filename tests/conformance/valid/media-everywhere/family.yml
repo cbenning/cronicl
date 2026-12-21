@@ -1,0 +1,14 @@
+ada:
+  name: {given: Ada}
+  media:
+    - https://example.org/ada
+    - {url: "http://example.org/portrait", title: Portrait, publish: true}
+  birth: {date: 1815, media: ["https://example.org/birth"]}
+  death: {date: 1852, media: ["https://example.org/death"]}
+  events:
+    - {type: residence, media: ["https://example.org/home"]}
+bob: {name: {given: Bob}}
+ada + bob:
+  media: ["https://example.org/wedding"]
+  events:
+    - {type: marriage, media: [{url: "https://example.org/certificate"}]}

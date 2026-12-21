@@ -18,7 +18,7 @@ def tree_files(root: Path):
 def test_init_creates_a_data_repo_and_refuses_to_overwrite(tmp_path):
     assert run("init", "--dir", tmp_path) == 0
     site = (tmp_path / "site.yml").read_text(encoding="utf-8")
-    assert "schema_version: 3" in site
+    assert "schema_version: 4" in site
     assert re.search(r"id_salt: [0-9a-f]{16}", site)
     assert "living: full" in site  # redaction is opt-in
     assert (tmp_path / "family.yml").is_file() and (tmp_path / "archive").is_dir() and not (tmp_path / "people").exists()
