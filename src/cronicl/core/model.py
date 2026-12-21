@@ -98,3 +98,5 @@ class Person:
 class Tree:
     people: dict[str, Person] = field(default_factory=dict)
     site: dict = field(default_factory=dict)
+    schema_version: int = 3  # the format version site.yml declares (3 when it does not say)
+    data_dir: Path | None = None

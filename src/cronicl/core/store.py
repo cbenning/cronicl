@@ -37,16 +37,22 @@ def load_site_text(raw: str | None) -> tuple[dict, list[Issue]]:
         Issue("W-DUPLICATE-KEY", f"duplicate key {key!r}; the later value is used", "site.yml", line) for key, line in result.duplicates
     ]
     version = data.get("schema_version")
-    if version is not None and not (isinstance(version, str) and version.strip() in ("3",)):
+    if version is not None and not (isinstance(version, str) and version.strip() in ("3", "4")):
         issues.append(Issue("E-SCHEMA-VERSION", f"unsupported schema_version {version!r}", "site.yml"))
     return data, issues
+
+
+def _schema_version(site: dict) -> int:
+    """The format version `site.yml` declares; a file that does not say is read as version 3."""
+    version = site.get("schema_version")
+    return int(version) if isinstance(version, str) and version.strip() in ("3", "4") else 3
 
 
 def load_tree(data_dir: Path) -> tuple[Tree, list[Issue]]:
     """The whole data folder: site settings and the family. A folder with no family file is an error that says how to start one."""
     data_dir = Path(data_dir)
     site, issues = load_site(data_dir)
-    tree = Tree(site=site)
+    tree = Tree(site=site, schema_version=_schema_version(site), data_dir=data_dir)
     if not has_family(data_dir):
         if (data_dir / "family.yaml").exists():
             hint = "; found family.yaml: rename it to family.yml"
