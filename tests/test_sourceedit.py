@@ -4,7 +4,9 @@ import pytest
 from cronicl.checks import check_all
 from cronicl.core.edit import EditError
 from cronicl.core.safewrite import write_files
-from cronicl.core.sourceedit import plan_attach, plan_cite, plan_cite_new, plan_source_add, preview, resolve_target
+from cronicl.core.sourceedit import (
+    Workspace, fact_spec, plan_attach, plan_cite, plan_cite_new, plan_source_add, plan_source_attach, preview, resolve_target,
+)
 from cronicl.core.store import load_tree
 
 FAMILY = """\
@@ -333,3 +335,46 @@ def test_source_add_takes_any_spelling_of_no_sources_yet(tmp_path, write, curren
     (tmp_path / "sources.yml").write_text(current, encoding="utf-8")
     apply(plan_source_add(tmp_path, "Parish"))
     assert list(load_tree(tmp_path)[0].sources) == ["parish"]
+
+
+# ---- what the TUI uses ---------------------------------------------------------------------------------------------
+def test_a_document_or_link_is_added_to_a_source(tmp_path, write):
+    folder(tmp_path, write)
+    scan = tmp_path / "scan.PDF"
+    scan.write_bytes(b"%PDF")
+    apply(plan_source_attach(tmp_path, "census", str(scan)))
+    apply(plan_source_attach(tmp_path, "census", "https://example.org/c"))
+    source = load_tree(tmp_path)[0].sources["census"]
+    assert [f.file for f in source.files] == ["sources/census.pdf"] and [x.url for x in source.links] == ["https://example.org/c"]
+    assert (tmp_path / "media" / "sources" / "census.pdf").read_bytes() == b"%PDF"
+    assert "already has" in plan_source_attach(tmp_path, "census", str(scan)).notes[0]
+    assert codes(tmp_path) == ["W-SOURCE-UNUSED"]
+    with pytest.raises(EditError, match="no source"):
+        plan_source_attach(tmp_path, "ghost", "https://example.org")
+
+
+def test_facts_are_named_the_way_cite_names_them():
+    record = {"events": [{"type": "residence"}, {"type": "Residence"}, {"type": "occupation"}, {"note": "no type"}]}
+    assert fact_spec("ada", record, ("ada", "birth", "date")) == "ada.birth"
+    assert fact_spec("ada", record, ("ada", "events", 1, "place")) == "ada.residence:2"
+    assert fact_spec("ada", record, ("ada", "events", 2)) == "ada.occupation"
+    assert fact_spec("ada + will", record, ("ada + will", "events", 2)) == "ada + will.occupation"
+    assert fact_spec("ada + will", record, ("ada + will", "birth")) is None
+    assert fact_spec("ada", record, ("ada", "events", 3)) is None
+    assert fact_spec("ada", record, ("ada", "name", "given")) is None and fact_spec("ada", record, ("ada",)) is None
+
+
+def test_a_plan_reads_what_a_workspace_holds_and_does_not_copy_a_file_twice(tmp_path, write):
+    folder(tmp_path, write)
+    tree, issues = load_tree(tmp_path)
+    waiting = {}
+    space = Workspace(tmp_path, tree, issues, lambda path: path.read_text() if path.is_file() else "", waiting.get)
+    scan = tmp_path / "scan.pdf"
+    scan.write_bytes(b"one")
+    first = plan_attach(space, "ada", str(scan))
+    waiting.update({path: data for path, data in first.changes.items() if isinstance(data, bytes)})
+    again = plan_attach(space, "ada.birth", str(scan))
+    assert not [p for p in again.changes if p.suffix == ".pdf"]  # the same bytes are already waiting under that name
+    scan.write_bytes(b"two")
+    other = plan_attach(space, "ada.death", str(scan))
+    assert [p.relative_to(tmp_path).as_posix() for p in other.changes if p.suffix == ".pdf"] == ["media/ada/scan-2.pdf"]

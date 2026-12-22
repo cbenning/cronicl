@@ -75,7 +75,7 @@ def link_problem(ref: MediaRef, owner: str, path: str) -> Issue | None:
 def _file_problem(ref: MediaRef, owner: str, path: str, tree: Tree) -> Issue | None:
     if not safe_relative(ref.file):
         return Issue("W-MEDIA-UNSAFE", f"{owner}{ref.file!r} must be a path inside media/", path, ref.line)
-    if tree.data_dir is None:
+    if tree.data_dir is None or ref.file in tree.pending_media:
         return None
     media_dir = tree.data_dir / "media"
     found = resolve(media_dir, ref.file)

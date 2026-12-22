@@ -12,15 +12,23 @@ HELP = """\
   type          narrow the list: names, years, places; typos and accents are fine
   ↑ ↓           move              Enter  open the person
   Ctrl+N        a new person      F2     all warnings
+  F3            the sources
   Esc           clear the search  Ctrl+Q quit
 
 [b]On a person[/b]
   ↑ ↓           move through the record
   Enter         edit the line, open a relative, or expand a partner (its first row opens them)
   a             add a field, an event, a partner or a child (type to search)
-  d             delete the line   o  open the partner
+  d             delete the line
+  o             open the file or link on the line, the source it cites, or the partner
+  (a on a birth, death or event line also adds a citation or attaches a file or link)
   Ctrl+E        edit this record as raw YAML
   w             warnings          Esc  leave (you see the changes first)
+
+[b]Sources[/b]
+  Enter         open the source (list) or edit the line (source)
+  n             a new source     a  add a file, link or field to a source
+  o             open its file or link     d  delete the line     Esc  back
 
 [b]Editing[/b]
   Enter saves a field; an empty value removes it; Esc cancels.

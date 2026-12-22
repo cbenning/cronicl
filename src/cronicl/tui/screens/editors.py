@@ -52,11 +52,15 @@ class _Base(ModalScreen):
 class TextEditor(_Base):
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
+    def __init__(self, title: str, value: str = "", hint: str = "Enter saves · empty removes the field · Esc cancels") -> None:
+        super().__init__(title, value)
+        self.hint = hint
+
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Label(Content(self.heading), classes="dialog-title")
             yield Input(value=self.value, id="value")
-            yield Label("Enter saves · empty removes the field · Esc cancels", classes="hint")
+            yield Label(self.hint, classes="hint")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.dismiss(event.value.strip())

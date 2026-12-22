@@ -165,6 +165,18 @@ class CroniclApp(App):
 
         self.push_screen(WarningsScreen())
 
+    def open_sources(self) -> None:
+        from .screens.sources import SourcesScreen
+
+        if not isinstance(self.screen, SourcesScreen):
+            self.push_screen(SourcesScreen())
+
+    def open_source(self, source_id: str) -> None:
+        from .screens.sources import SourceScreen
+
+        if self.family and source_id in self.family.tree.sources:
+            self.push_screen(SourceScreen(source_id))
+
     def open_help(self) -> None:
         from .screens.help import HelpScreen
 

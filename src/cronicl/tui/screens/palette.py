@@ -26,13 +26,17 @@ class Entry:
     action: tuple  # ("field", Field) | ("event", slug) | ("partner",) | ("child",) | ("custom",)
 
 
-def build_entries(kind: str, present: set[tuple], parent_count: int, event_index: int | None = None, event_has: set[str] | None = None, adoptive_count: int = 0) -> list[Entry]:
+def build_entries(kind: str, present: set[tuple], parent_count: int, event_index: int | None = None, event_has: set[str] | None = None, adoptive_count: int = 0, fact: bool = False) -> list[Entry]:
     """What can be added to a `person` or `couple` record that has the fields `present` (path steps below the key).
 
     With `event_index` (the cursor is inside that event, which has the keys `event_has`) the missing parts of the event
-    come first; and once a person has `birth` or `death`, its place, note and source can be added.
+    come first; and once a person has `birth` or `death`, its place, note and source can be added. With `fact` (the cursor
+    is on a fact that can cite a source) a citation can be added; a file or link can always be attached.
     """
     out: list[Entry] = []
+    if fact:
+        out.append(Entry("cite a source", "where this fact is recorded", ("cite",)))
+    out.append(Entry("attach a file or link", "a scan, a photo or a web page for this " + ("fact" if fact else "record"), ("attach",)))
     if event_index is not None:
         for sub in ("date", "place", "value", "note", "cite"):
             if sub not in (event_has or set()):

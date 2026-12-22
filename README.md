@@ -89,6 +89,13 @@ edit by hand, and the TUI changes only the lines it has to.
 - **Add things** with `a`: a searchable list of the fields this record does not have yet, each event type, a partner
   (with the marriage date and place) and a child. Choosing "New person…" in any picker creates one. The child and parent pickers stay open for more picks:
   Enter adds the highlighted person, Esc is done (a person's parent picker closes by itself at two parents).
+- **Cite and attach evidence.** With the cursor on a birth, death or event line, `a` also offers *cite a source* and
+  *attach a file or link* (anywhere else in a record only the second). A citation asks which source (or "New
+  source…", which asks for a title and an optional file or web address) and the page. Attaching asks for a file on
+  this computer, which is copied into `media/` when you confirm, or a web address, and an optional title. `F3` lists
+  the sources; open one to edit its fields, add a file or link, or see which facts cite it (Enter jumps to the
+  person). `o` opens a file or link with the system opener (`xdg-open`, `open`), and on a citation's `source` line
+  it opens that source. A file waiting to be copied shows in the diff as a new file.
 - **Delete** a line with `d`. Ctrl+E edits the person's whole record as YAML.
 - **Fix warnings**: `F2` (or `w` on a person) lists everything `cronicl check` reports; Enter jumps to the line, `f`
   proposes the fix. A `death: no` is never turned into a death without asking: the default answer is "they are alive".
@@ -414,7 +421,7 @@ A `cite` may mix text and mappings. `media:` takes files (a path under `media/`)
 (`W-SOURCE-UNUSED`), a media file that is missing, outside `media/` or over 20 MB, a bad link, and any of this in a
 version 3 folder (`E-NEEDS-SCHEMA-4`). `cronicl schema sources` prints the schema of `sources.yml`. The site, CLI
 and TUI show a citation of a source by its title, as they show a plain text; `media:` lists and the files of sources
-are not published yet. Publishing comes later (`docs/roadmap.md`).
+are not published on the site yet. Publishing comes later (`docs/roadmap.md`).
 
 The commands `source add`, `cite` and `attach` write all of this for you, with a preview first:
 

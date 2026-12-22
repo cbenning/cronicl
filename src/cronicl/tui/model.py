@@ -47,17 +47,29 @@ def read_disk(data_dir: Path, stamps: dict[str, str] | None = None) -> tuple[str
     return site_text, files
 
 
+ON_DISK = object()  # `sources_text` of a Family: read sources.yml from the folder
+
+
 class Family:
-    def __init__(self, data_dir: Path, site_text: str | None, files: dict[str, str], today: date | None = None) -> None:
+    def __init__(
+        self, data_dir: Path, site_text: str | None, files: dict[str, str], today: date | None = None,
+        sources_text: str | None | object = ON_DISK, pending_media: frozenset = frozenset(),
+    ) -> None:
+        """`sources_text` is the text of sources.yml (None when there is none); by default it is read from disk.
+        `pending_media` names the media files that staged edits will copy in, which are not on disk yet."""
         self.data_dir = Path(data_dir)
         self.site_text, self.files = site_text, files
         self.today = today or date.today()
-        sources = self.data_dir / "sources.yml"  # the editor does not change sources yet, so it is read as it is on disk
-        try:
-            sources_text, unreadable = (sources.read_text(encoding="utf-8") if sources.is_file() else None), []
-        except (OSError, UnicodeDecodeError) as exc:
-            sources_text, unreadable = None, [Issue("E-BAD-SOURCES", f"cannot read sources.yml: {type(exc).__name__}", "sources.yml")]
+        unreadable: list[Issue] = []
+        if sources_text is ON_DISK:
+            sources = self.data_dir / "sources.yml"
+            try:
+                sources_text = sources.read_text(encoding="utf-8") if sources.is_file() else None
+            except (OSError, UnicodeDecodeError) as exc:
+                sources_text = None
+                unreadable = [Issue("E-BAD-SOURCES", f"cannot read sources.yml: {type(exc).__name__}", "sources.yml")]
         self.tree, load = load_tree_from_texts(site_text, files, self.data_dir, sources_text)
+        self.tree.pending_media = pending_media
         self.tree.sources_broken = self.tree.sources_broken or bool(unreadable)
         self.issues: list[Issue] = check_all(self.tree, load + unreadable)
         privacy = (self.tree.site or {}).get("privacy")

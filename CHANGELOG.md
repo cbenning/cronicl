@@ -16,6 +16,11 @@
   from the command line, with a preview unless `-a`. A document is copied into `media/` in the same write that adds
   its record, and the first such write turns a version 3 folder into version 4. `show ID` lists each fact's
   citations and media.
+- Add: the TUI cites and attaches evidence. On a birth, death or event line `a` offers *cite a source* (an existing
+  source or a new one made on the spot, with the page) and *attach a file or link*; `F3` lists the sources, and a
+  source opens to edit its fields, add a file or link and see which facts cite it. `o` opens a file or link with
+  the system opener. A document is copied into `media/` only when the changes are written, and the review lists it
+  as a new file.
 - Fix: tree connectors crossed each other more often than they had to, most visibly in a focused tree. Ancestors
   now sit in the row just above their children instead of staying in the top rows with a long line down, each
   partner of a couple is drawn on the side of their own parents, and the child lines under one row of couples are
