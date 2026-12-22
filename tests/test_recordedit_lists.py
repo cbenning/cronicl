@@ -10,9 +10,10 @@ from cronicl.core.recordedit import (
     add_person_record,
     couple_key,
     list_add,
-    list_add_in_vital,
+    list_append,
     list_remove,
     list_replace,
+    record_data,
     record_text,
     replace_record,
     set_value_any,
@@ -239,11 +240,151 @@ def test_adding_under_a_value_that_is_not_a_mapping_is_refused(parent):
 @pytest.mark.parametrize("birth", ["", "  birth: 1900\n", "  birth: {date: 1900}\n"])
 def test_a_media_list_can_be_added_to_a_birth_that_is_missing_or_a_bare_date(birth):
     text = "a:\n  name: {given: A}\n" + birth
-    out = list_add_in_vital(text, ("a", "birth", "media"), "x.jpg")
+    out = list_append(text, ("a", "birth", "media"), "x.jpg")
     assert "media: [x.jpg]" in out or "- x.jpg" in out
     assert ("date: 1900" in out) == ("1900" in birth) and out.count("name") == 1
 
 
-def test_a_media_list_in_a_birth_that_has_a_text_media_is_refused():
+def test_a_single_bare_value_becomes_the_first_item_of_the_list():
+    out = list_append("a:\n  birth: {date: 1900, cite: Parish register}\n", ("a", "birth", "cite"), {"source": "census", "page": "3"})
+    assert record_data(out, "a")["birth"]["cite"] == ["Parish register", {"source": "census", "page": "3"}]
+    out = list_append("a:\n  birth: {date: 1900, cite: {source: x}}\n", ("a", "birth", "cite"), {"source": "y"})
+    assert record_data(out, "a")["birth"]["cite"] == [{"source": "x"}, {"source": "y"}]
+
+
+def test_an_item_can_be_added_inside_an_entry_of_events():
+    text = "a:\n  events:\n    - {type: residence, date: 1900}\n    - {type: occupation, value: Smith, cite: Book}\n"
+    out = list_append(text, ("a", "events", 1, "cite"), {"source": "census"})
+    assert record_data(out, "a")["events"][1]["cite"] == ["Book", {"source": "census"}]
+    out = list_append(text, ("a", "events", 0, "media"), "x.jpg")
+    assert record_data(out, "a")["events"][0]["media"] == ["x.jpg"]
+
+
+def test_a_missing_event_is_refused():
     with pytest.raises(EditRefused):
-        list_add_in_vital("a:\n  birth: {media: x.jpg}\n", ("a", "birth", "media"), "y.jpg")
+        list_append("a:\n  events:\n    - {type: residence}\n", ("a", "events", 4, "cite"), "x")
+
+
+LONG_TEXT = (
+    "ada:\n  # about ada\n  name: {given: Ada}   # her name\n"
+    '  birth: {date: 1815-12-10, place: "London, England, United Kingdom"}   # born\n'
+    "  # between\n  death: 1852-11-27   # died\n"
+    "  events:\n    # events\n    - {type: residence, date: 1840, place: Ockham, cite: [Parish register, Rate book 1840]}   # c1\n"
+    "    - {type: residence, date: 1850}\n"
+)
+CITE = {"source": "a-long-source-id-for-a-test", "page": "folio 12 part two of three"}
+
+
+def comments(text):
+    return [line.split("#", 1)[1].strip() for line in text.splitlines() if "#" in line]
+
+
+def test_a_long_flow_fact_is_laid_out_alone_and_every_comment_stays():
+    out = list_append(LONG_TEXT, ("ada", "birth", "cite"), CITE)
+    assert comments(out) == comments(LONG_TEXT)
+    assert out.splitlines()[:3] == LONG_TEXT.splitlines()[:3]
+    assert "  birth:  # born\n    date: 1815-12-10\n" in out
+    assert "    cite:\n      - {source: a-long-source-id-for-a-test, page: folio 12 part two of three}\n" in out
+    assert out.endswith("    - {type: residence, date: 1850}\n")
+    assert record_data(out, "ada")["birth"]["cite"] == [CITE]
+
+
+def test_a_long_flow_event_is_laid_out_alone_and_every_comment_stays():
+    out = list_append(LONG_TEXT, ("ada", "events", 0, "cite"), CITE)
+    assert comments(out) == comments(LONG_TEXT)
+    assert "  birth: {date: 1815-12-10" in out and "    - type: residence  # c1\n" in out
+    assert record_data(out, "ada")["events"][0]["cite"] == ["Parish register", "Rate book 1840", CITE]
+    assert record_data(out, "ada")["events"][1] == {"type": "residence", "date": "1850"}
+
+
+def test_a_long_flow_list_in_a_block_fact_becomes_a_block_list():
+    text = "ada:\n  birth:\n    date: 1815\n    cite: [Parish register of St Mary the Virgin, Ockham, Surrey, Rate book 1840]   # c\n"
+    out = list_append(text, ("ada", "birth", "cite"), CITE)
+    assert "    cite:  # c\n      - Parish register" in out
+    assert record_data(out, "ada")["birth"]["cite"][-1] == CITE
+
+
+def test_a_long_flow_fact_keeps_a_crlf_file_crlf():
+    out = list_append(LONG_TEXT.replace("\n", "\r\n"), ("ada", "birth", "cite"), CITE)
+    assert out.count("\n") == out.count("\r\n") and comments(out) == comments(LONG_TEXT.replace("\n", "\r\n"))
+
+
+def test_a_one_line_record_is_still_rewritten_whole():
+    text = "ada: {name: {given: Ada}, birth: {date: 1815, place: London, England, cite: [A, B, C, D, E, F, G, H, I, J, K, L]}}\n"
+    out = list_append(text, ("ada", "birth", "cite"), CITE)
+    assert record_data(out, "ada")["birth"]["cite"][-1] == CITE
+
+
+BARE = (
+    "ada:  # the countess\n  name: {given: Ada}\n  birth: 1815-12-10  # per the register\n"
+    "  death: {date: 1852, cite: Parish register}  # died\n"
+    "  events:\n    # moved a lot\n    - {type: residence, place: Ockham}  # 1850s\n"
+)
+
+
+def test_a_bare_date_birth_takes_its_first_citation_and_every_comment_stays():
+    out = list_append(BARE, ("ada", "birth", "cite"), {"source": "reg"})
+    assert comments(out) == comments(BARE)
+    assert "  birth: {date: 1815-12-10, cite: [{source: reg}]}  # per the register\n" in out
+    assert out.splitlines()[0] == BARE.splitlines()[0] and out.endswith(BARE.splitlines(keepends=True)[-1])
+
+
+def test_a_bare_cite_becomes_a_list_and_every_comment_stays():
+    out = list_append(BARE, ("ada", "death", "cite"), {"source": "reg"})
+    assert comments(out) == comments(BARE)
+    assert record_data(out, "ada")["death"]["cite"] == ["Parish register", {"source": "reg"}]
+
+
+def test_a_bare_cite_on_an_event_keeps_the_comments():
+    text = "ada:\n  events:\n    - type: residence\n      cite: Rate book  # c\n    # next\n    - {type: death}\n"
+    out = list_append(text, ("ada", "events", 0, "cite"), {"source": "reg"})
+    assert comments(out) == ["c", "next"]
+    assert record_data(out, "ada")["events"][0]["cite"] == ["Rate book", {"source": "reg"}]
+
+
+def test_a_record_with_an_alias_is_refused_not_flattened():
+    text = "ada:\n  birth: &b {date: 1815, place: London}\nbob:\n  birth: *b  # same day\n"
+    for who in ("ada", "bob"):
+        with pytest.raises(EditRefused, match="anchor or alias"):
+            list_append(text, (who, "birth", "cite"), {"source": "reg"})
+
+
+def test_a_flow_fact_with_comments_inside_is_extended_by_the_whole_record_fallback():
+    text = "ada:\n  birth: {date: 1815-12-10, # first\n    place: London,\n    # mid\n    cite: [{source: a}]}  # end\n"
+    out = list_append(text, ("ada", "birth", "cite"), CITE)
+    assert record_data(out, "ada")["birth"]["cite"] == [{"source": "a"}, CITE]
+    text = "ada:\n  birth:  # why\n    {date: 1815-12-10, place: London, cite: [{source: a, page: '1'}]}\n"
+    assert record_data(list_append(text, ("ada", "birth", "cite"), CITE), "ada")["birth"]["cite"][-1] == CITE
+
+
+def test_a_flow_cite_that_is_the_first_key_of_a_block_item_is_laid_out_alone():
+    text = "ada:\n  events:\n    # e\n    - cite: [Parish register of St Mary the Virgin, Ockham, Surrey, Rate book 1840]  # c\n      type: residence\n"
+    out = list_append(text, ("ada", "events", 0, "cite"), CITE)
+    assert comments(out) == ["e", "c"] and "    - cite:  # c\n        - Parish register" in out
+    assert record_data(out, "ada")["events"][0]["type"] == "residence"
+
+
+def test_a_hash_inside_a_bare_value_is_not_a_comment_and_nothing_else_is_lost():
+    text = (
+        "ada:  # the countess\n  birth: 1815-12-10  # per the register\n"
+        '  death:\n    date: 1852\n    cite: "Register #12"  # c\n    place: London  # where\n'
+    )
+    out = list_append(text, ("ada", "death", "cite"), {"source": "reg"})
+    assert all(f"# {note}" in out for note in ("the countess", "per the register", "c", "where"))
+    assert record_data(out, "ada")["death"]["cite"] == ["Register #12", {"source": "reg"}]
+    quoted = list_append("ada:\n  birth: 'a # b'  # c\n  death: 1900  # d\n", ("ada", "birth", "cite"), {"source": "reg"})
+    assert "# c" in quoted and "  death: 1900  # d\n" in quoted and record_data(quoted, "ada")["birth"]["date"] == "a # b"
+    empty = list_append('ada:\n  birth: ""  # c\n  death: 1900  # d\n', ("ada", "birth", "cite"), {"source": "reg"})
+    assert comments(empty) == ["c", "d"]
+
+
+def test_a_block_scalar_cite_is_extended_and_the_comments_around_it_stay():
+    text = "ada:\n  events:\n    - cite: |\n        Rate book\n      type: residence  # e\n      date: 1840  # d\n    # kept\n    - {type: residence}\n"
+    out = list_append(text, ("ada", "events", 0, "cite"), {"source": "reg"})
+    assert comments(out) == ["e", "d", "kept"]
+    assert record_data(out, "ada")["events"][0]["cite"] == ["Rate book\n", {"source": "reg"}]
+
+
+def test_a_comment_between_a_key_and_its_bare_value_goes_to_the_whole_record_fallback():
+    text = "ada:\n  birth:\n    # why\n    1815\n"
+    assert record_data(list_append(text, ("ada", "birth", "cite"), {"source": "reg"}), "ada")["birth"]["date"] == "1815"

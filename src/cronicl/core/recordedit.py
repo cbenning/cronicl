@@ -177,11 +177,11 @@ def _entry(indent: str, key: str, value, nl: str) -> list[str]:
             return [one]
         return [f"{indent}{key}:"] + [line for k, v in value.items() for line in _entry(indent + "  ", k, v, nl)]
     if isinstance(value, list):
-        if value and all(isinstance(v, dict) for v in value):
+        if value and any(isinstance(v, dict) for v in value):
             lines = [f"{indent}{key}:"]
             for item in value:
-                one = f"{indent}  - {_inline(item)}"
-                if len(one) <= LONG + 20:
+                one = f"{indent}  - {_inline(item) if isinstance(item, (dict, list)) else quote(str(item), flow=False)}"
+                if len(one) <= LONG + 20 or not isinstance(item, dict):
                     lines.append(one)
                 else:
                     pairs = list(item.items())
@@ -271,6 +271,9 @@ def set_value(text: str, path: tuple, value: str) -> str:
     try:
         return _set_value(text, path, value)
     except _NeedsRewrite as fallback:
+        relaid = _relayout_flow(text, path[:-1], lambda data: _set_plain(data, path[1:], value))
+        if relaid is not None:
+            return relaid
         data = record_data(text, fallback.record)
         _set_plain(data, path[1:], value)
         return rewrite_record(text, fallback.record, data)
@@ -474,6 +477,9 @@ def set_value_any(text: str, path: tuple, value) -> str:
     try:
         return bom + _insert_into(body, root, trail, path[:-1], path[-1], value, newline_of(body))
     except _NeedsRewrite as fallback:
+        relaid = _relayout_flow(text, path[:-1], lambda data: _set_plain(data, path[1:], value))
+        if relaid is not None:
+            return relaid
         data = record_data(text, fallback.record)
         _set_plain(data, path[1:], value)
         return rewrite_record(text, fallback.record, data)
@@ -576,30 +582,142 @@ def list_add(text: str, path: tuple, item) -> str:
     try:
         return _list_add(text, path, item)
     except _NeedsRewrite as fallback:
+        def append(data: dict) -> None:
+            node = data
+            for step in path[1:-1]:
+                node = node[step]
+            node.setdefault(path[-1], []).append(item)
+
+        relaid = _relayout_flow(text, path, append)
+        if relaid is not None:
+            return relaid
         data = record_data(text, fallback.record)
-        node = data
-        for step in path[1:-1]:
-            node = node[step]
-        node.setdefault(path[-1], []).append(item)
+        append(data)
         return rewrite_record(text, fallback.record, data)
 
 
-def list_add_in_vital(text: str, path: tuple, item) -> str:
-    """`list_add` for a list in `birth` or `death`, which may be missing or a bare date: the mapping is made first."""
+def _comment_in(text: str) -> bool:
+    """Whether `text`, a piece of YAML between two nodes or inside a flow collection, holds a `#` comment: a `#` after
+    white space (or at the start) that is not inside a quoted string."""
+    quote_mark = ""
+    previous = " "
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote_mark:
+            if char == "\\" and quote_mark == '"':
+                i += 1
+            elif char == quote_mark:
+                if quote_mark == "'" and text[i + 1:i + 2] == "'":
+                    i += 1
+                else:
+                    quote_mark = ""
+        elif char in "'\"" and (previous.isspace() or previous in "[{,:?-"):
+            quote_mark = char
+        elif char == "#" and previous.isspace():
+            return True
+        previous = char
+        i += 1
+    return False
+
+
+def _relayout_flow(text: str, path: tuple, edit) -> str | None:
+    """Make a change that a flow collection or a bare value on `path` cannot take in place, by laying out only that
+    entry again: the outermost flow collection (a `birth: {...}` entry, a `- {...}` event), or the last value that is
+    there when it is a bare one (`birth: 1815`, `cite: Parish register`). The rest of the record, its comments
+    included, stays as written. `edit(data)` makes the change in the record as plain data. None when the record
+    itself is the flow collection, or the entry holds a comment of its own."""
+    bom, body = split_bom(text)
+    trail = _walk(mapping_root(body), path)
+    top = next((i for i in range(1, len(trail)) if getattr(trail[i][1], "flow_style", False)), None)
+    last = trail[-1][1]
+    if top is None and len(trail) > 1 and isinstance(last, yaml.ScalarNode) and last.end_mark.index > last.start_mark.index:
+        top = len(trail) - 1  # a bare value (`birth: 1815`), not a blank one
+    if top is None:
+        return None
+    key_node, node = trail[top]
+    data = record_data(text, path[0])
+    edit(data)
+    value = data
+    for step in path[1:top + 1]:
+        value = value[step]
+    nl = newline_of(body)
+    start = (key_node or node).start_mark.index
+    first = _line_start(body, start)
+    before = body[first:start]
+    value_end = content_end(body, node)
+    end = body.find("\n", value_end)
+    end = len(body) if end == -1 else end - (body[end - 1:end] == "\r")  # a CRLF stays with the line after
+    comment = body[value_end:end].strip()
+    if comment and not comment.startswith("#"):
+        return None
+    between = body[key_node.end_mark.index:node.start_mark.index] if key_node is not None else ""
+    if _comment_in(between) or (not isinstance(node, yaml.ScalarNode) and _comment_in(body[node.start_mark.index:value_end])):
+        return None  # a comment of its own that laying the entry out again would drop
+    if key_node is not None:
+        dash = before.strip() == "-"  # `- cite: [...]`, the first key of a block item
+        if before.strip() and not dash:
+            return None
+        key_text = body[key_node.start_mark.index:key_node.end_mark.index]
+        indent = " " * len(before)
+        if isinstance(value, list):
+            lines = [f"{indent}{key_text}:"] + [f"{indent}  - {_item_flow(i)}" for i in value]
+        else:
+            lines = _entry(indent, key_text, value, nl)
+        lines[0] = before + lines[0][len(before):]
+    else:
+        if before.strip() != "-" or not isinstance(value, dict) or not value:
+            return None
+        indent = before[:before.rindex("-")]
+        lines = [line for k, v in value.items() for line in _entry(indent + "  ", k, v, nl)]
+        lines[0] = indent + "- " + lines[0][len(indent) + 2:]
+    if comment:
+        lines[0] += "  " + comment
+    return bom + body[:first] + nl.join(lines) + body[end:]
+
+
+def list_append(text: str, path: tuple, item) -> str:
+    """`list_add` for a list whose home is not ready: `birth` or `death` missing or a bare date, or the list itself a
+    single bare value (`cite: Parish register`, `cite: {source: x}`), which then becomes its first item.
+
+    A step of `path` after the record is a key, or the index of an entry of a list (`events`).
+    """
     try:
         return list_add(text, path, item)
-    except EditRefused:
-        if len(path) != 3 or path[1] not in ("birth", "death"):
+    except EditRefused as refusal:
+        if str(refusal) == ALIAS_MESSAGE:
             raise
-        data = record_data(text, path[0])
-        vital = data.get(path[1])
-        if vital is not None and not isinstance(vital, dict):
-            vital = {"date": vital}
-        vital = data[path[1]] = vital or {}
-        if not isinstance(vital.setdefault(path[2], []), list):
-            raise
-        vital[path[2]].append(item)
-        return rewrite_record(text, path[0], data)
+    relaid = _relayout_flow(text, path, lambda data: _append_data(data, path, item))
+    if relaid is not None:
+        return relaid
+    data = record_data(text, path[0])
+    _append_data(data, path, item)
+    return rewrite_record(text, path[0], data)
+
+
+def _append_data(data: dict, path: tuple, item) -> None:
+    node = data
+    for step in path[1:-1]:
+        if isinstance(step, int):
+            if not isinstance(node, list) or step >= len(node):
+                raise EditRefused("that part of the record is not there")
+            node = node[step]
+            continue
+        if not isinstance(node, dict):
+            raise EditRefused("that part of the record is not there")
+        child = node.get(step)
+        if child is None:
+            child = node[step] = {}
+        elif not isinstance(child, (dict, list)) and step in ("birth", "death"):
+            child = node[step] = {"date": child}
+        elif not isinstance(child, (dict, list)):
+            raise EditRefused(f"{step} is not a mapping, so nothing can be added under it")
+        node = child
+    leaf = path[-1]
+    if not isinstance(node, dict):
+        raise EditRefused("that part of the record is not there")
+    current = node.get(leaf)
+    node[leaf] = [item] if current is None else [*current, item] if isinstance(current, list) else [current, item]
 
 
 def _list_add(text: str, path: tuple, item) -> str:

@@ -61,7 +61,7 @@ def _version_4_uses(tree: Tree) -> list[Issue]:
     return out
 
 
-def _link_problem(ref: MediaRef, owner: str, path: str) -> Issue | None:
+def link_problem(ref: MediaRef, owner: str, path: str) -> Issue | None:
     try:
         parts = urlsplit(ref.url)
         parts.port  # noqa: B018 - a bad port raises here
@@ -97,7 +97,7 @@ def _file_problem(ref: MediaRef, owner: str, path: str, tree: Tree) -> Issue | N
 
 def _media_issue(ref: MediaRef, owner: str, path: str, tree: Tree) -> Issue | None:
     try:
-        return _link_problem(ref, owner, path) if ref.url else _file_problem(ref, owner, path, tree)
+        return link_problem(ref, owner, path) if ref.url else _file_problem(ref, owner, path, tree)
     except (OSError, ValueError, RuntimeError):  # a folder that cannot be read, a symlink loop: this entry only
         return Issue("W-MEDIA-MISSING", f"{owner}{ref.file!r} cannot be read", path, ref.line)
 

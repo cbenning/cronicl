@@ -24,8 +24,8 @@ Small known defects are in `docs/known-issues.md`.
    - 5.2 Fractional map zoom and a date-line-aware initial fit
 6. Family-file review leftovers (see section 6)
 7. README full rewrite (do last, after 2 and 1 are settled)
-8. Sources and media, phases 2 to 4 (phase 1, the format, check and GEDCOM, is built)
-   - 8.1 CLI: `source add/list/show`, `cite`, `attach`
+8. Sources and media, phases 3 and 4 (phases 1 and 2, the format and the CLI, are built)
+   - 8.1 Later: `source rename OLD NEW`, and `rename` moving `media/<old-id>/`
    - 8.2 TUI: source picker, attach and citation screens
    - 8.3 Site: opt-in publishing of media and sources (`media: {publish: false}` in `site.yml`, a `publish` override on
      a source or an entry, redaction for each citation)

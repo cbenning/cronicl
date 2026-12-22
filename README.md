@@ -129,6 +129,11 @@ container cannot be replaced. If a replace fails after another has happened, the
 | `rename OLD NEW [-a]` | Change a person's id everywhere it is used: the record key, `parents` and `adoptive-parents` lists, couple keys and `home` in `site.yml`. |
 | `edit mark-deceased ID... [-a]` | Write `death: unknown` for the named people (no date needed). All ids are validated first. |
 | `edit mark-living ID... [-a]` | Write `living: true` for the named people. |
+| `source add TITLE [--id ID] [--file PATH]... [--link URL]... [--author A] [--publication P] [--repository R] [-a]` | Add a source to `sources.yml`. `--file` copies a document to `media/sources/<id>.<ext>`. |
+| `source list [--unused] [--format json]` | List the sources with how many facts cite each. |
+| `source show ID` | Print one source, its files and links, and every fact that cites it, with `file:line`. |
+| `cite SOURCE TARGET... [--page P] [-a]` | Cite a source on one or more facts. `cite TARGET --new TITLE [--file PATH] [--link URL] [--page P] [-a]` makes the source first. |
+| `attach TARGET FILE_OR_URL [--title T] [-a]` | Attach a file (copied to `media/<id>/`) or a web link to a person, a couple or a fact. |
 | `import-gedcom FILE [-a]` | One-time GEDCOM import into `family.yml`; archives the original file. Refuses (exit 2) when `family.yml` already has people or cannot be read, or the file has no people; the preview says so too. |
 | `export-gedcom [--out FILE] [--include-living] [--no-extra] [--ignore-errors]` | Write the family as a GEDCOM 5.5.1 file ([details](#gedcom-export)). Never changes your data; like `build`, it stops (exit 1) if `check` finds errors, unless `--ignore-errors`. |
 | `build [--out OUT] [--ignore-errors]` | Run `check`, then generate the static site (default `OUT` is `<dir>/out`). |
@@ -409,7 +414,23 @@ A `cite` may mix text and mappings. `media:` takes files (a path under `media/`)
 (`W-SOURCE-UNUSED`), a media file that is missing, outside `media/` or over 20 MB, a bad link, and any of this in a
 version 3 folder (`E-NEEDS-SCHEMA-4`). `cronicl schema sources` prints the schema of `sources.yml`. The site, CLI
 and TUI show a citation of a source by its title, as they show a plain text; `media:` lists and the files of sources
-are not published yet. Commands to add sources and attach files, and publishing, come later (`docs/roadmap.md`).
+are not published yet. Publishing comes later (`docs/roadmap.md`).
+
+The commands `source add`, `cite` and `attach` write all of this for you, with a preview first:
+
+```bash
+cronicl source add "1851 Census, Ockham" --file ~/scans/census.pdf --repository "The National Archives"
+cronicl cite census-1851-ockham ada.birth "ada.residence:2" --page "folio 12" -a
+cronicl cite ada.death --new "Death certificate" --link https://example.org/d --page 9 -a
+cronicl attach ada ~/scans/ada.jpg --title Portrait -a
+```
+
+A target is `PERSON.birth`, `PERSON.death`, `PERSON.<event type>` or `PERSON.<event type>:N` (the Nth of that type,
+counting from 1, in the order written), and `"a + b.marriage"` for a couple's event. `attach` also takes a person
+or a couple alone (`ada`, `"a + b"`). A file already under `media/` is referenced where it is; any other is copied,
+and the preview names the copy and its size. An unknown or ambiguous target stops the command before anything is
+written and lists the valid ones. The first write that adds a source or media to a version 3 folder sets
+`schema_version: 4`. `show ID` lists the citations and media under each fact.
 
 `import-gedcom` makes a source of a `SOUR` record that has more than a title (author, publication, repository,
 note, objects) or that a fact cites with a `PAGE`, `NOTE` or `OBJE`, and turns `OBJE` records into `media`. File
