@@ -244,8 +244,11 @@ def _stage_source(session: _Session, source: Source) -> None:
     block = emit.sources([source])
     path = session.dir / SOURCES_FILE
     current = session.text(path)
-    if current.strip() == "{}":
-        current = ""
+    lines = current.splitlines(keepends=True)
+    if any(line.strip().lstrip("\ufeff") == "{}" for line in lines) and all(
+        line.strip().lstrip("\ufeff") in ("", "{}") or line.lstrip().startswith("#") for line in lines
+    ):
+        current = "".join(line for line in lines if line.strip().lstrip("\ufeff") != "{}")  # an empty mapping, comments kept
     newline = "\r\n" if "\r\n" in current else "\n"
     joined = (current if not current.strip() else current.rstrip("\r\n") + newline * 2) + block.replace("\n", newline)
     session.put(path, joined)

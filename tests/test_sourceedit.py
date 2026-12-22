@@ -309,3 +309,19 @@ def test_a_couple_is_told_to_cite_a_marriage_not_a_birth(tmp_path, write):
     folder(tmp_path, write)
     with pytest.raises(EditError, match=r"ada \+ will\.marriage"):
         plan_cite(tmp_path, "census", ["ada + will"])
+
+
+@pytest.mark.parametrize("current", ["﻿{}\n", "# sources\n{}\n"])
+def test_source_add_replaces_an_empty_mapping_with_a_bom_or_a_comment(tmp_path, write, current):
+    folder(tmp_path, write, sources=None)
+    (tmp_path / "sources.yml").write_text(current, encoding="utf-8")
+    apply(plan_source_add(tmp_path, "Parish"))
+    assert list(load_tree(tmp_path)[0].sources) == ["parish"]
+    assert "{}" not in (tmp_path / "sources.yml").read_text(encoding="utf-8")
+
+
+def test_cite_keeps_the_comments_of_a_bare_date_birth(tmp_path, write):
+    folder(tmp_path, write, family="ada:  # the countess\n  birth: 1815-12-10  # per the register\n")
+    apply(plan_cite(tmp_path, "census", ["ada.birth"], page="4"))
+    text = (tmp_path / "family.yml").read_text()
+    assert "# the countess" in text and "# per the register" in text and "source: census" in text

@@ -313,3 +313,52 @@ def test_a_one_line_record_is_still_rewritten_whole():
     text = "ada: {name: {given: Ada}, birth: {date: 1815, place: London, England, cite: [A, B, C, D, E, F, G, H, I, J, K, L]}}\n"
     out = list_append(text, ("ada", "birth", "cite"), CITE)
     assert record_data(out, "ada")["birth"]["cite"][-1] == CITE
+
+
+BARE = (
+    "ada:  # the countess\n  name: {given: Ada}\n  birth: 1815-12-10  # per the register\n"
+    "  death: {date: 1852, cite: Parish register}  # died\n"
+    "  events:\n    # moved a lot\n    - {type: residence, place: Ockham}  # 1850s\n"
+)
+
+
+def test_a_bare_date_birth_takes_its_first_citation_and_every_comment_stays():
+    out = list_append(BARE, ("ada", "birth", "cite"), {"source": "reg"})
+    assert comments(out) == comments(BARE)
+    assert "  birth: {date: 1815-12-10, cite: [{source: reg}]}  # per the register\n" in out
+    assert out.splitlines()[0] == BARE.splitlines()[0] and out.endswith(BARE.splitlines(keepends=True)[-1])
+
+
+def test_a_bare_cite_becomes_a_list_and_every_comment_stays():
+    out = list_append(BARE, ("ada", "death", "cite"), {"source": "reg"})
+    assert comments(out) == comments(BARE)
+    assert record_data(out, "ada")["death"]["cite"] == ["Parish register", {"source": "reg"}]
+
+
+def test_a_bare_cite_on_an_event_keeps_the_comments():
+    text = "ada:\n  events:\n    - type: residence\n      cite: Rate book  # c\n    # next\n    - {type: death}\n"
+    out = list_append(text, ("ada", "events", 0, "cite"), {"source": "reg"})
+    assert comments(out) == ["c", "next"]
+    assert record_data(out, "ada")["events"][0]["cite"] == ["Rate book", {"source": "reg"}]
+
+
+def test_a_record_with_an_alias_is_refused_not_flattened():
+    text = "ada:\n  birth: &b {date: 1815, place: London}\nbob:\n  birth: *b  # same day\n"
+    for who in ("ada", "bob"):
+        with pytest.raises(EditRefused, match="anchor or alias"):
+            list_append(text, (who, "birth", "cite"), {"source": "reg"})
+
+
+def test_a_flow_fact_with_comments_inside_is_extended_by_the_whole_record_fallback():
+    text = "ada:\n  birth: {date: 1815-12-10, # first\n    place: London,\n    # mid\n    cite: [{source: a}]}  # end\n"
+    out = list_append(text, ("ada", "birth", "cite"), CITE)
+    assert record_data(out, "ada")["birth"]["cite"] == [{"source": "a"}, CITE]
+    text = "ada:\n  birth:  # why\n    {date: 1815-12-10, place: London, cite: [{source: a, page: '1'}]}\n"
+    assert record_data(list_append(text, ("ada", "birth", "cite"), CITE), "ada")["birth"]["cite"][-1] == CITE
+
+
+def test_a_flow_cite_that_is_the_first_key_of_a_block_item_is_laid_out_alone():
+    text = "ada:\n  events:\n    # e\n    - cite: [Parish register of St Mary the Virgin, Ockham, Surrey, Rate book 1840]  # c\n      type: residence\n"
+    out = list_append(text, ("ada", "events", 0, "cite"), CITE)
+    assert comments(out) == ["e", "c"] and "    - cite:  # c\n        - Parish register" in out
+    assert record_data(out, "ada")["events"][0]["type"] == "residence"

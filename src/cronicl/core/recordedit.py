@@ -597,13 +597,16 @@ def list_add(text: str, path: tuple, item) -> str:
 
 
 def _relayout_flow(text: str, path: tuple, edit) -> str | None:
-    """Make a change to a flow collection that has grown too long, by laying out only the outermost flow collection
-    on `path` (a `birth: {...}` entry, a `- {...}` event) in block style. The rest of the record, its comments
+    """Make a change that a flow collection or a bare value on `path` cannot take in place, by laying out only that
+    entry again: the outermost flow collection (a `birth: {...}` entry, a `- {...}` event), or the last value that is
+    there when it is a bare one (`birth: 1815`, `cite: Parish register`). The rest of the record, its comments
     included, stays as written. `edit(data)` makes the change in the record as plain data. None when the record
-    itself is the flow collection, or something but a comment follows it."""
+    itself is the flow collection, or the entry holds a comment of its own."""
     bom, body = split_bom(text)
     trail = _walk(mapping_root(body), path)
-    top = next((i for i in range(1, len(trail)) if trail[i][1].flow_style), None)
+    top = next((i for i in range(1, len(trail)) if getattr(trail[i][1], "flow_style", False)), None)
+    if top is None and len(trail) > 1 and isinstance(trail[-1][1], yaml.ScalarNode) and trail[-1][1].value != "":
+        top = len(trail) - 1
     if top is None:
         return None
     key_node, node = trail[top]
@@ -619,16 +622,19 @@ def _relayout_flow(text: str, path: tuple, edit) -> str | None:
     end = body.find("\n", node.end_mark.index)
     end = len(body) if end == -1 else end - (body[end - 1:end] == "\r")  # a CRLF stays with the line after
     comment = body[node.end_mark.index:end].strip()
-    if comment and not comment.startswith("#"):
+    if (comment and not comment.startswith("#")) or "#" in body[first:node.end_mark.index]:
         return None
     if key_node is not None:
-        if before.strip():
+        dash = before.strip() == "-"  # `- cite: [...]`, the first key of a block item
+        if before.strip() and not dash:
             return None
         key_text = body[key_node.start_mark.index:key_node.end_mark.index]
+        indent = " " * len(before)
         if isinstance(value, list):
-            lines = [f"{before}{key_text}:"] + [f"{before}  - {_item_flow(i)}" for i in value]
+            lines = [f"{indent}{key_text}:"] + [f"{indent}  - {_item_flow(i)}" for i in value]
         else:
-            lines = _entry(before, key_text, value, nl)
+            lines = _entry(indent, key_text, value, nl)
+        lines[0] = before + lines[0][len(before):]
     else:
         if before.strip() != "-" or not isinstance(value, dict) or not value:
             return None
@@ -648,12 +654,18 @@ def list_append(text: str, path: tuple, item) -> str:
     """
     try:
         return list_add(text, path, item)
-    except EditRefused:
-        return _append_by_rewrite(text, path, item)
-
-
-def _append_by_rewrite(text: str, path: tuple, item) -> str:
+    except EditRefused as refusal:
+        if str(refusal) == ALIAS_MESSAGE:
+            raise
+    relaid = _relayout_flow(text, path, lambda data: _append_data(data, path, item))
+    if relaid is not None:
+        return relaid
     data = record_data(text, path[0])
+    _append_data(data, path, item)
+    return rewrite_record(text, path[0], data)
+
+
+def _append_data(data: dict, path: tuple, item) -> None:
     node = data
     for step in path[1:-1]:
         if isinstance(step, int):
@@ -676,7 +688,6 @@ def _append_by_rewrite(text: str, path: tuple, item) -> str:
         raise EditRefused("that part of the record is not there")
     current = node.get(leaf)
     node[leaf] = [item] if current is None else [*current, item] if isinstance(current, list) else [current, item]
-    return rewrite_record(text, path[0], data)
 
 
 def _list_add(text: str, path: tuple, item) -> str:
