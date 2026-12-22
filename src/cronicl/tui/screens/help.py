@@ -27,7 +27,7 @@ HELP = """\
 
 [b]Sources[/b]
   Enter         open the source (list) or edit the line (source)
-  n             a new source     a  add a file, link or field to a source
+  n             a new source (in the list)     a  add a file, link or field to a source
   o             open its file or link     d  delete the line     Esc  back
 
 [b]Editing[/b]

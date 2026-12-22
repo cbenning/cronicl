@@ -107,6 +107,20 @@ def _media_issues(refs: list[MediaRef], owner: str, path: str, tree: Tree) -> li
     return [issue for issue in found if issue is not None]
 
 
+def media_files(tree: Tree) -> set[str]:
+    """Every file under `media/` that a person, couple, fact, citation or source names."""
+    scratch: list[Issue] = []
+    refs: list[MediaRef] = []
+    for person in tree.people.values():
+        for mapping, owner, path, can_cite in carriers(person):
+            refs += parse_media(mapping.get("media"), scratch, owner, path, None)
+            for citation in parse_cites(mapping.get("cite") if can_cite else None, tree.sources, scratch, owner, path, None):
+                refs += citation.media
+    for source in tree.sources.values():
+        refs += source.files
+    return {ref.file for ref in refs if ref.file}
+
+
 def source_issues(tree: Tree) -> list[Issue]:
     out: list[Issue] = []
     scratch: list[Issue] = []  # the reader already reported what is wrong with the shape of these

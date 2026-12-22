@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from ..core.edit import EditError
-from ..core.media import resolve
+from ..core.media import resolve, safe_relative
 from ..core.recordedit import EditRefused
 from ..core.sourceedit import Plan, Workspace
 from ..core.sources import is_url
@@ -81,7 +81,7 @@ def open_value(app, value: str) -> None:
     session = app.session
     found = location(session.data_dir, value)
     if found is None:
-        if session.pending(session.data_dir / "media" / value) is not None:
+        if safe_relative(value) and session.pending(session.data_dir / "media" / value) is not None:
             app.notify(f"{value} is copied into media/ when you write the changes", severity="warning")
         else:
             app.notify(f"{value} is not under media/", severity="error")

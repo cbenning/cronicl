@@ -9,8 +9,9 @@ from datetime import date
 from pathlib import Path
 
 from ..core.safewrite import write_files
+from ..core.sourcecheck import media_files
 from ..core.yamltext import load_text
-from .model import Family, read_disk
+from .model import ON_DISK, Family, read_disk
 
 SITE_FILE, SOURCES_FILE = "site.yml", "sources.yml"  # the texts besides the family files that an edit can stage
 
@@ -59,7 +60,10 @@ def _size(count: int) -> str:
 def _stamp(path: Path) -> str | None:
     """The sha256 of a file's bytes, or None when it is not a file. Only the content counts, so a plain `touch` (a sync
     tool, a checkout) does not make a file look changed."""
-    return _hash(path.read_bytes()) if path.is_file() else None
+    try:
+        return _hash(path.read_bytes()) if path.is_file() else None
+    except OSError:
+        return None
 
 
 class Session:
@@ -78,25 +82,40 @@ class Session:
         self.staged: dict[str, str] = dict(files)
         # site.yml and sources.yml are staged beside the family files, but are not family files (`staged` names those only)
         self.extra_loaded: dict[str, str] = {}
+        self.sources_unreadable = False  # sources.yml is there but cannot be read: the family reports it
         for name in (SITE_FILE, SOURCES_FILE):
             path = self.data_dir / name
             if path.is_file():
-                data = path.read_bytes()
-                self.extra_loaded[name] = data.decode("utf-8")
-                stamps[name] = _hash(data)
+                try:
+                    data = path.read_bytes()
+                    stamps[name] = _hash(data)
+                    self.extra_loaded[name] = data.decode("utf-8")
+                except (OSError, UnicodeDecodeError):
+                    if name == SITE_FILE:
+                        raise
+                    self.sources_unreadable = True
+                    stamps.setdefault(name, None)  # unreadable: nothing to compare, but not "new on disk" either
         self.extra: dict[str, str] = dict(self.extra_loaded)
         self.blobs: dict[str, bytes] = {}  # documents to copy in, by path under the data folder: new files only
         self.stamps: dict[str, str | None] = dict(stamps)
         self._rebuild()
 
     def _rebuild(self) -> None:
-        media = frozenset(name.removeprefix("media/") for name in self.blobs)
-        self.family = Family(
-            self.data_dir, self.extra.get(SITE_FILE), self.staged, self.today,
-            sources_text=self.extra.get(SOURCES_FILE), pending_media=media,
-        )
+        self.family = self._family()
+        tree = self.family.tree
+        if self.blobs and tree.people and not tree.sources_broken:
+            named = media_files(tree)  # a document nothing names any more (its line was deleted) is not copied
+            kept = {n: b for n, b in self.blobs.items() if n.removeprefix("media/") in named}
+            if len(kept) != len(self.blobs):
+                self.blobs = kept
+                self.family = self._family()
         if self.on_change:
             self.on_change()
+
+    def _family(self) -> Family:
+        media = frozenset(name.removeprefix("media/") for name in self.blobs)
+        sources = ON_DISK if self.sources_unreadable else self.extra.get(SOURCES_FILE)
+        return Family(self.data_dir, self.extra.get(SITE_FILE), self.staged, self.today, sources_text=sources, pending_media=media)
 
     # ---- staging --------------------------------------------------------------------------------------------------
     @property
@@ -131,7 +150,10 @@ class Session:
 
     def pending(self, path: Path) -> bytes | None:
         """The bytes of a document that is staged to be copied to `path`, or None."""
-        return self.blobs.get(Path(path).relative_to(self.data_dir).as_posix())
+        try:
+            return self.blobs.get(Path(path).relative_to(self.data_dir).as_posix())
+        except ValueError:
+            return None  # not under the data folder
 
     def text_of(self, path: Path) -> str:
         """The staged text of a file under the data folder (what is on disk for a file nothing staged), "" when absent."""
@@ -155,9 +177,16 @@ class Session:
         self._rebuild()
 
     def changed_names(self) -> list[str]:
+        """What a commit writes, in the order it writes it: documents first, then sources.yml and site.yml, then the
+        family files, so that a write cut short leaves an unused file or source rather than a citation of nothing."""
         names = [n for n, t in self.staged.items() if self.loaded.get(n) != t]
         names += [n for n, t in self.extra.items() if self.extra_loaded.get(n) != t]
-        return sorted(names + list(self.blobs))
+        names += list(self.blobs)
+
+        def rank(name: str) -> tuple:
+            return (0 if name in self.blobs else 1 if name == SOURCES_FILE else 2 if name == SITE_FILE else 3, name)
+
+        return sorted(names, key=rank)
 
     def diff(self) -> list[FileDiff]:
         out = []
@@ -182,7 +211,7 @@ class Session:
         if any(i.code == "E-BAD-FAMILY" for i in self.family.issues):
             raise Unreadable("the edited text cannot be read as a family file")
         stale = []
-        for name in names:
+        for name in dict.fromkeys([*names, SITE_FILE, SOURCES_FILE]):  # what the changes were checked against counts too
             path = self.data_dir / name
             if name in self.stamps:
                 if _stamp(path) != self.stamps[name]:

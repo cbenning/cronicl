@@ -403,6 +403,8 @@ def fact_spec(key: str, record: dict, path: tuple) -> str | None:
     if steps[1] >= len(kinds) or not kinds[steps[1]]:
         return None
     kind = kinds[steps[1]]
+    if kind in ("birth", "death"):
+        return None  # `ada.birth` names the field of that name, not this event
     same = [i for i, other in enumerate(kinds) if other == kind]
     return f"{key}.{kind}" + (f":{same.index(steps[1]) + 1}" if len(same) > 1 else "")
 

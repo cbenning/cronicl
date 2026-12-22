@@ -468,3 +468,83 @@ def test_a_path_outside_media_or_missing_is_not_located(tmp_path):
     assert evidence.location(tmp_path, "../site.yml") is None
     assert evidence.location(tmp_path, "nothing.pdf") is None
     assert evidence.location(tmp_path, "https://example.org/x") == "https://example.org/x"
+
+
+# ---- review fixes -------------------------------------------------------------------------------------------------
+def test_a_sources_file_that_is_not_utf8_opens_the_finder_with_a_problem_not_a_crash(tmp_path):
+    with_sources(tmp_path)
+    (tmp_path / "sources.yml").write_bytes(b"s1:\n  title: caf\xe9\n")
+
+    async def script(pilot, app):
+        return screen_name(app), [i.code for i in app.family.issues]
+
+    name, codes = drive(tmp_path, script)
+    assert name == "FinderScreen" and "E-BAD-SOURCES" in codes
+
+
+def test_o_on_an_absolute_media_path_says_it_is_not_under_media(tmp_path, monkeypatch):
+    family = FAMILY.replace("  sex: female\n  birth: {date: 1815-12-10", "  sex: female\n  media: [/etc/hostname]\n  birth: {date: 1815-12-10")
+    with_sources(tmp_path, family=family)
+    monkeypatch.setattr(evidence, "open_externally", lambda target: pytest.fail("nothing to open"))
+
+    async def script(pilot, app):
+        notes = []
+        app.notify = lambda message, **kw: notes.append(message)
+        app.open_person("lovelace-ada")
+        await pilot.pause()
+        await highlight(pilot, app, "- /etc/hostname")
+        await pilot.press("o")
+        await pilot.pause()
+        return notes
+
+    assert "not under media" in drive(tmp_path, script)[-1]
+
+
+def test_deleting_the_line_that_names_a_staged_document_drops_the_document(tmp_path):
+    with_sources(tmp_path)
+    doc = scan(tmp_path)
+
+    async def script(pilot, app):
+        app.session.stage_plan(plan_attach(workspace(app.session), "lovelace-ada.birth", str(doc)).changes)
+        had = dict(app.session.blobs)
+        app.open_person("lovelace-ada")
+        await pilot.pause()
+        await highlight(pilot, app, "lovelace-ada/scan.pdf")
+        await pilot.press("d")
+        await pilot.pause()
+        await pilot.press("y")
+        await pilot.pause()
+        return had, dict(app.session.blobs), app.session.changed_names()
+
+    had, left, names = drive(tmp_path, script)
+    assert list(had) == ["media/lovelace-ada/scan.pdf"] and left == {} and "media/lovelace-ada/scan.pdf" not in names
+
+
+def test_a_citation_is_not_written_when_sources_yml_changed_on_disk_meanwhile(tmp_path):
+    from cronicl.core.sourceedit import plan_cite
+    from cronicl.tui.session import DiskChanged
+
+    with_sources(tmp_path)
+    session = Session(tmp_path)
+    session.stage_plan(plan_cite(workspace(session), "census-1851", ["lovelace-ada.birth"]).changes)
+    (tmp_path / "sources.yml").write_text("other:\n  title: Other\n")
+    with pytest.raises(DiskChanged) as caught:
+        session.commit()
+    assert caught.value.names == ["sources.yml"]
+    assert "census-1851" not in (tmp_path / "family.yml").read_text()
+
+
+def test_documents_and_sources_are_written_before_the_family_files(tmp_path):
+    from cronicl.core.sourceedit import plan_cite_new
+
+    with_sources(tmp_path)
+    session = Session(tmp_path)
+    session.stage_plan(plan_cite_new(workspace(session), "lovelace-ada.birth", "Reg", files=[str(scan(tmp_path))]).changes)
+    assert session.changed_names() == ["media/sources/reg.pdf", "sources.yml", "family.yml"]
+
+
+def test_an_event_typed_birth_is_not_cited_as_the_birth_field():
+    from cronicl.core.sourceedit import fact_spec
+
+    record = {"birth": "1815", "events": [{"type": "Birth", "date": "1815"}]}
+    assert fact_spec("ada", record, ("ada", "events", 0, "date")) is None
