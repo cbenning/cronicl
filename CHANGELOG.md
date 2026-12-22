@@ -9,9 +9,13 @@
   `E-BAD-SOURCES`, `E-SOURCE-KEY`, `E-SOURCE-SHAPE`, `E-DANGLING-SOURCE`, `W-SOURCE-NO-TITLE`, `W-SOURCE-UNUSED`,
   `W-MEDIA-MISSING`, `W-MEDIA-UNSAFE`, `W-MEDIA-LARGE`, `W-MEDIA-BAD-URL`), and `cronicl schema sources` prints the
   schema of `sources.yml`. `schema_version: 3` is still read, and `cronicl init` now writes 4. GEDCOM import and
-  export map `SOUR`, `REPO`, `PAGE` and `OBJE` to and from sources, citations and media. The CLI commands, the TUI
-  screens and publishing come in later changes; the site shows a source's title as it shows a plain `cite`. An
+  export map `SOUR`, `REPO`, `PAGE` and `OBJE` to and from sources, citations and media. The TUI screens and
+  publishing come in later changes; the site shows a source's title as it shows a plain `cite`. An
   existing folder keeps its old `family.schema.json`: run `cronicl schema > family.schema.json` to update it.
+- Add: `cronicl source add|list|show`, `cite` and `attach` write and read sources, citations and attached files
+  from the command line, with a preview unless `-a`. A document is copied into `media/` in the same write that adds
+  its record, and the first such write turns a version 3 folder into version 4. `show ID` lists each fact's
+  citations and media.
 - Fix: tree connectors crossed each other more often than they had to, most visibly in a focused tree. Ancestors
   now sit in the row just above their children instead of staying in the top rows with a long line down, each
   partner of a couple is drawn on the side of their own parents, and the child lines under one row of couples are

@@ -10,9 +10,10 @@ from cronicl.core.recordedit import (
     add_person_record,
     couple_key,
     list_add,
-    list_add_in_vital,
+    list_append,
     list_remove,
     list_replace,
+    record_data,
     record_text,
     replace_record,
     set_value_any,
@@ -239,11 +240,26 @@ def test_adding_under_a_value_that_is_not_a_mapping_is_refused(parent):
 @pytest.mark.parametrize("birth", ["", "  birth: 1900\n", "  birth: {date: 1900}\n"])
 def test_a_media_list_can_be_added_to_a_birth_that_is_missing_or_a_bare_date(birth):
     text = "a:\n  name: {given: A}\n" + birth
-    out = list_add_in_vital(text, ("a", "birth", "media"), "x.jpg")
+    out = list_append(text, ("a", "birth", "media"), "x.jpg")
     assert "media: [x.jpg]" in out or "- x.jpg" in out
     assert ("date: 1900" in out) == ("1900" in birth) and out.count("name") == 1
 
 
-def test_a_media_list_in_a_birth_that_has_a_text_media_is_refused():
+def test_a_single_bare_value_becomes_the_first_item_of_the_list():
+    out = list_append("a:\n  birth: {date: 1900, cite: Parish register}\n", ("a", "birth", "cite"), {"source": "census", "page": "3"})
+    assert record_data(out, "a")["birth"]["cite"] == ["Parish register", {"source": "census", "page": "3"}]
+    out = list_append("a:\n  birth: {date: 1900, cite: {source: x}}\n", ("a", "birth", "cite"), {"source": "y"})
+    assert record_data(out, "a")["birth"]["cite"] == [{"source": "x"}, {"source": "y"}]
+
+
+def test_an_item_can_be_added_inside_an_entry_of_events():
+    text = "a:\n  events:\n    - {type: residence, date: 1900}\n    - {type: occupation, value: Smith, cite: Book}\n"
+    out = list_append(text, ("a", "events", 1, "cite"), {"source": "census"})
+    assert record_data(out, "a")["events"][1]["cite"] == ["Book", {"source": "census"}]
+    out = list_append(text, ("a", "events", 0, "media"), "x.jpg")
+    assert record_data(out, "a")["events"][0]["media"] == ["x.jpg"]
+
+
+def test_a_missing_event_is_refused():
     with pytest.raises(EditRefused):
-        list_add_in_vital("a:\n  birth: {media: x.jpg}\n", ("a", "birth", "media"), "y.jpg")
+        list_append("a:\n  events:\n    - {type: residence}\n", ("a", "events", 4, "cite"), "x")

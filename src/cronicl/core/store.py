@@ -1,6 +1,7 @@
 """Loading a data folder: site.yml, and the family (family.yml or family/)."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .family import has_family, read_family
@@ -47,6 +48,17 @@ def schema_version_of(site: dict) -> int:
     """The format version `site.yml` declares; a file that does not say is read as version 3."""
     version = site.get("schema_version")
     return int(version) if isinstance(version, str) and version.strip() in ("3", "4") else 3
+
+
+def with_schema_version(text: str, version: int) -> str:
+    """site.yml text saying `schema_version: <version>` unless it names a later one, the rest as it was."""
+    found = re.search(r"(?m)^schema_version:[ \t]*[\"']?(\d*)[\"']?", text)
+    if found:
+        if found.group(1) and int(found.group(1)) >= version:
+            return text
+        return text[:found.start()] + f"schema_version: {version}" + text[found.end():]
+    newline = "\r\n" if "\r\n" in text else "\n"
+    return text + ("" if not text or text.endswith("\n") else newline) + f"schema_version: {version}{newline}"
 
 
 def load_tree(data_dir: Path) -> tuple[Tree, list[Issue]]:

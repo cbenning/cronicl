@@ -584,22 +584,43 @@ def list_add(text: str, path: tuple, item) -> str:
         return rewrite_record(text, fallback.record, data)
 
 
-def list_add_in_vital(text: str, path: tuple, item) -> str:
-    """`list_add` for a list in `birth` or `death`, which may be missing or a bare date: the mapping is made first."""
+def list_append(text: str, path: tuple, item) -> str:
+    """`list_add` for a list whose home is not ready: `birth` or `death` missing or a bare date, or the list itself a
+    single bare value (`cite: Parish register`, `cite: {source: x}`), which then becomes its first item.
+
+    A step of `path` after the record is a key, or the index of an entry of a list (`events`).
+    """
     try:
         return list_add(text, path, item)
     except EditRefused:
-        if len(path) != 3 or path[1] not in ("birth", "death"):
-            raise
-        data = record_data(text, path[0])
-        vital = data.get(path[1])
-        if vital is not None and not isinstance(vital, dict):
-            vital = {"date": vital}
-        vital = data[path[1]] = vital or {}
-        if not isinstance(vital.setdefault(path[2], []), list):
-            raise
-        vital[path[2]].append(item)
-        return rewrite_record(text, path[0], data)
+        return _append_by_rewrite(text, path, item)
+
+
+def _append_by_rewrite(text: str, path: tuple, item) -> str:
+    data = record_data(text, path[0])
+    node = data
+    for step in path[1:-1]:
+        if isinstance(step, int):
+            if not isinstance(node, list) or step >= len(node):
+                raise EditRefused("that part of the record is not there")
+            node = node[step]
+            continue
+        if not isinstance(node, dict):
+            raise EditRefused("that part of the record is not there")
+        child = node.get(step)
+        if child is None:
+            child = node[step] = {}
+        elif not isinstance(child, (dict, list)) and step in ("birth", "death"):
+            child = node[step] = {"date": child}
+        elif not isinstance(child, (dict, list)):
+            raise EditRefused(f"{step} is not a mapping, so nothing can be added under it")
+        node = child
+    leaf = path[-1]
+    if not isinstance(node, dict):
+        raise EditRefused("that part of the record is not there")
+    current = node.get(leaf)
+    node[leaf] = [item] if current is None else [*current, item] if isinstance(current, list) else [current, item]
+    return rewrite_record(text, path[0], data)
 
 
 def _list_add(text: str, path: tuple, item) -> str:

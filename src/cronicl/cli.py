@@ -28,6 +28,7 @@ from .site.render import OutputRefused, build_site, clears, dumps
 from .core.schema import FAMILY_SCHEMA, SOURCES_SCHEMA
 from .core.search import search_people
 from .core.store import load_tree
+from .cli_sources import add_parsers as add_source_parsers
 
 SITE_YML = """\
 title: Family Tree
@@ -496,6 +497,8 @@ def build_parser() -> argparse.ArgumentParser:
         q.add_argument("ids", nargs="+", help="person ids (find them with `cronicl search`)")
         _add_apply(q)
         q.set_defaults(func=cmd_edit_living, living=living)
+
+    add_source_parsers(sub, common)
 
     p = sub.add_parser("build", parents=[common], help="generate the static site")
     p.add_argument("--out", help="output folder (default: <dir>/out)")

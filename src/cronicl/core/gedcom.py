@@ -11,7 +11,7 @@ from .issues import Issue
 from .model import Event, LifeEvent, Partnership, Person
 from .slug import natural_key, person_slug, slugify, unique_id
 from .sources import Citation, MediaRef, Source, is_url, sources_broken
-from .store import load_tree
+from .store import load_tree, with_schema_version
 from .textvalues import normal_type
 
 
@@ -990,17 +990,6 @@ def _has_media(result: ImportResult) -> bool:
     return False
 
 
-def _with_schema_version(text: str, version: int) -> str:
-    """site.yml text saying `schema_version: <version>` unless it names a later one, the rest as it was."""
-    found = re.search(r"(?m)^schema_version:[ \t]*[\"']?(\d*)[\"']?", text)
-    if found:
-        if found.group(1) and int(found.group(1)) >= version:
-            return text
-        return text[:found.start()] + f"schema_version: {version}" + text[found.end():]
-    newline = "\r\n" if "\r\n" in text else "\n"
-    return text + ("" if not text or text.endswith("\n") else newline) + f"schema_version: {version}{newline}"
-
-
 def import_refusal(result: ImportResult, data_dir: Path, source: bytes) -> str | None:
     """Why writing this import into `data_dir` would be refused, or None when it is safe. The dry run says it too."""
     data_dir = Path(data_dir)
@@ -1074,7 +1063,7 @@ def write_import_family(result: ImportResult, data_dir: Path, source: bytes, sou
         writes[data_dir / "sources.yml"] = emit.sources(result.sources)
     if result.sources or _has_media(result):
         site = data_dir / "site.yml"
-        writes[site] = _with_schema_version(site.read_bytes().decode("utf-8") if site.exists() else "", 4)
+        writes[site] = with_schema_version(site.read_bytes().decode("utf-8") if site.exists() else "", 4)
     digest = hashlib.sha256(source).hexdigest()[:8]
     archive = data_dir / "archive" / f"{Path(source_name).stem}-{digest}.ged"
     writes[archive] = source
