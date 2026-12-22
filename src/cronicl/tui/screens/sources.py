@@ -8,7 +8,6 @@ from textual.containers import Vertical
 from textual.content import Content
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Footer, Input, Label, OptionList, Static
-from textual.markup import escape
 from textual.widgets.option_list import Option
 
 from ...core.recordedit import remove, set_value
@@ -16,14 +15,14 @@ from ...core.search import match_score, tokenize
 from ...core.sourceedit import Plan, plan_source_add, plan_source_attach
 from ...core.sourcereport import source_rows, uses
 from ...core.sources import SOURCES_FILE, is_url
-from ..evidence import open_value, stage
+from ..evidence import open_value, sources_ready, stage
 from ..recordview import Row, build
 from ..widgets import dialog_room, fit, room
 from .editors import ChoiceEditor, TextEditor
 from .modals import Confirm, Prompt
 
 NEW = "__new__"
-FIELDS = {"author": "who made it", "publication": "the book, paper or series it is from", "repository": "where it is kept", "note": "anything else worth knowing"}
+FIELDS = {"title": "what it is called", "author": "who made it", "publication": "the book, paper or series it is from", "repository": "where it is kept", "note": "anything else worth knowing"}
 
 
 def _source_line(row: dict, width: int) -> Text:
@@ -45,6 +44,9 @@ def _matches(row: dict, words: list[str]) -> bool:
 
 def ask_new_source(app, then) -> None:
     """Ask for a new source's title and, optionally, a file or web address; call `then(title, files, links)`."""
+
+    if not sources_ready(app):
+        return
 
     def titled(title) -> None:
         if not title:
@@ -150,8 +152,8 @@ class SourcesScreen(Screen):
         if rows:
             widget.highlighted = self.shown.index(keep) if keep in self.shown else 0
         empty = self.query_one("#sources-empty", Label)
-        empty.display = not rows
-        empty.update("No sources yet. n adds one.")
+        empty.display = not rows or self.app.family.tree.sources_broken
+        empty.update("sources.yml cannot be read in full; run cronicl check" if self.app.family.tree.sources_broken else "No sources yet. n adds one.")
 
     def _current(self) -> str | None:
         widget = self.query_one("#source-list", OptionList)
@@ -235,9 +237,10 @@ class SourceScreen(Screen):
             return
         from .person import row_text
 
-        self.query_one("#source-head", Static).update(
-            f"[b]{escape(source.title or '(no title)')}[/b]   [dim]{escape(self.source_id)}  {SOURCES_FILE}:{source.line}[/dim]"
-        )
+        head = Text(no_wrap=True)
+        head.append(source.title or "(no title)", style="bold")
+        head.append(f"   {self.source_id}  {SOURCES_FILE}:{source.line}", style="dim")
+        self.query_one("#source-head", Static).update(head)
         widget = self.query_one("#source-record", OptionList)
         keep = widget.get_option_at_index(widget.highlighted).id if widget.highlighted is not None and widget.option_count else None
         options: list[Option] = []
@@ -303,7 +306,7 @@ class SourceScreen(Screen):
 
     def action_add(self) -> None:
         source = self.app.family.tree.sources[self.source_id]
-        have = {"author": source.author, "publication": source.publication, "repository": source.repository, "note": source.note}
+        have = {"title": source.title, "author": source.author, "publication": source.publication, "repository": source.repository, "note": source.note}
         options = [("file or link", "a document on this computer or a web address")] + [(k, v) for k, v in FIELDS.items() if not have[k]]
         self.app.push_screen(ChoiceEditor(f"Add to {self.source_id}", options), self._add_chosen)
 
@@ -330,7 +333,9 @@ class SourceScreen(Screen):
     def action_open(self) -> None:
         target = self._target()
         source = self.app.family.tree.sources[self.source_id]
-        if target and target[0] == "row" and target[1].path[1:2] in (("files",), ("links",)) and target[1].kind == "text":
+        if target and target[0] == "row" and target[1].path[1:2] in (("files",), ("links",)) and target[1].kind == "text" and (
+            isinstance(target[1].path[-1], int) or target[1].path[-1] in ("file", "url")
+        ):
             open_value(self.app, target[1].raw or target[1].value)
             return
         refs = [ref.file or ref.url for ref in (source.files + source.links)]

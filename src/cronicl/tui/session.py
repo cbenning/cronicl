@@ -103,14 +103,18 @@ class Session:
     def _rebuild(self) -> None:
         self.family = self._family()
         tree = self.family.tree
-        if self.blobs and tree.people and not tree.sources_broken:
-            named = media_files(tree)  # a document nothing names any more (its line was deleted) is not copied
-            kept = {n: b for n, b in self.blobs.items() if n.removeprefix("media/") in named}
-            if len(kept) != len(self.blobs):
-                self.blobs = kept
-                self.family = self._family()
+        # A document that no record names (its line was deleted, or is being retyped) is kept for when one does again,
+        # but is not written: `live_blobs` are the ones a commit copies.
+        self._named = media_files(tree) if self.blobs and tree.people and not tree.sources_broken else None
         if self.on_change:
             self.on_change()
+
+    @property
+    def live_blobs(self) -> dict[str, bytes]:
+        """The staged documents that a record names."""
+        if self._named is None:
+            return self.blobs
+        return {n: b for n, b in self.blobs.items() if n.removeprefix("media/") in self._named}
 
     def _family(self) -> Family:
         media = frozenset(name.removeprefix("media/") for name in self.blobs)
@@ -181,7 +185,7 @@ class Session:
         family files, so that a write cut short leaves an unused file or source rather than a citation of nothing."""
         names = [n for n, t in self.staged.items() if self.loaded.get(n) != t]
         names += [n for n, t in self.extra.items() if self.extra_loaded.get(n) != t]
-        names += list(self.blobs)
+        names += list(self.live_blobs)
 
         def rank(name: str) -> tuple:
             return (0 if name in self.blobs else 1 if name == SOURCES_FILE else 2 if name == SITE_FILE else 3, name)

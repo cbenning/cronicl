@@ -12,7 +12,7 @@ from textual.widgets.option_list import Option
 from ...core.relations import all_children, all_parents
 from ...core.sourceedit import fact_spec, plan_attach, plan_cite, plan_cite_new
 from ...core.sourcereport import source_rows
-from ..evidence import open_value, stage
+from ..evidence import open_value, sources_ready, stage
 from ..session import Unreadable
 from ...core.recordedit import EditRefused, add_couple_event, couple_key, list_add, list_append, record_data, record_text, remove, set_value
 from ..recordview import Row, build
@@ -400,7 +400,7 @@ class PersonScreen(Screen):
         fact = None
         if target and target[0] in ("row", "couple_row"):
             fact = fact_spec(key, data, target[-1].path)
-        entries = build_entries(kind, present, parent_count, event_index, event_has, adoptive_count, fact is not None)
+        entries = build_entries(kind, present, parent_count, event_index, event_has, adoptive_count, fact is not None, kind == "person" or self.family.couple_key_text(self.pid, partner) is not None)
         title = f"Add to {self.family.name_of(self.pid)}" if kind == "person" else f"Add to the couple {self.family.name_of(self.pid)} + {self.family.name_of(partner)}"
         self.app.push_screen(PaletteScreen(title, entries), lambda action: self._palette_chosen(action, (kind, partner, key, source), fact))
 
@@ -430,6 +430,8 @@ class PersonScreen(Screen):
     # ---- evidence ----------------------------------------------------------------------------------------------------
     def _cite(self, fact: str) -> None:
         """Cite a source (an existing one, or a new one made on the spot) for `fact`, asking for the page."""
+        if not sources_ready(self.app):
+            return
         def chosen(source_id) -> None:
             if source_id is None:
                 return
@@ -451,6 +453,8 @@ class PersonScreen(Screen):
 
     def _attach_media(self, target: str) -> None:
         """Attach a file (copied into media/) or a web link to `target`, then ask for an optional title."""
+        if not sources_ready(self.app):
+            return
         def located(what) -> None:
             if what:
                 self.app.push_screen(

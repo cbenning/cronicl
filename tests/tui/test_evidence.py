@@ -500,7 +500,7 @@ def test_o_on_an_absolute_media_path_says_it_is_not_under_media(tmp_path, monkey
     assert "not under media" in drive(tmp_path, script)[-1]
 
 
-def test_deleting_the_line_that_names_a_staged_document_drops_the_document(tmp_path):
+def test_deleting_the_line_that_names_a_staged_document_stops_it_being_written(tmp_path):
     with_sources(tmp_path)
     doc = scan(tmp_path)
 
@@ -514,7 +514,7 @@ def test_deleting_the_line_that_names_a_staged_document_drops_the_document(tmp_p
         await pilot.pause()
         await pilot.press("y")
         await pilot.pause()
-        return had, dict(app.session.blobs), app.session.changed_names()
+        return had, dict(app.session.live_blobs), app.session.changed_names()
 
     had, left, names = drive(tmp_path, script)
     assert list(had) == ["media/lovelace-ada/scan.pdf"] and left == {} and "media/lovelace-ada/scan.pdf" not in names
@@ -548,3 +548,115 @@ def test_an_event_typed_birth_is_not_cited_as_the_birth_field():
 
     record = {"birth": "1815", "events": [{"type": "Birth", "date": "1815"}]}
     assert fact_spec("ada", record, ("ada", "events", 0, "date")) is None
+
+
+def test_retyping_the_name_of_a_staged_document_and_back_still_copies_it(tmp_path):
+    with_sources(tmp_path)
+    doc = scan(tmp_path)
+
+    async def script(pilot, app):
+        app.session.stage_plan(plan_attach(workspace(app.session), "lovelace-ada.birth", str(doc)).changes)
+        app.open_person("lovelace-ada")
+        await pilot.pause()
+        for name in ("lovelace-ada/scan2.pdf", "lovelace-ada/scan.pdf"):
+            await highlight(pilot, app, "- lovelace-ada/scan")
+            await pilot.press("enter")
+            await pilot.pause()
+            for _ in range(40):
+                await pilot.press("backspace")
+            await type_text(pilot, name)
+            await pilot.press("enter")
+            await pilot.pause()
+            if name.endswith("scan2.pdf"):
+                assert "media/lovelace-ada/scan.pdf" not in app.session.changed_names()
+        return app.session.changed_names()
+
+    assert "media/lovelace-ada/scan.pdf" in drive(tmp_path, script)
+
+
+def test_a_removed_title_can_be_added_back(tmp_path):
+    with_sources(tmp_path)
+
+    async def script(pilot, app):
+        app.open_source("census-1851")
+        await pilot.pause()
+        await highlight(pilot, app, "title", "#source-record")
+        await pilot.press("d")
+        await pilot.pause()
+        await pilot.press("y")
+        await pilot.pause()
+        await pilot.press("a")
+        await pilot.pause()
+        choices = option_texts(app, "#choices")
+        await pilot.press("down")  # after "file or link"
+        await pilot.press("enter")
+        await pilot.pause()
+        await type_text(pilot, "Census again")
+        await pilot.press("enter")
+        await pilot.pause()
+        return choices, app.session.extra["sources.yml"]
+
+    choices, text = drive(tmp_path, script)
+    assert choices[1].startswith("title") and "title: Census again" in text
+
+
+def test_o_on_the_title_of_a_file_entry_opens_the_file_not_the_title(tmp_path, monkeypatch):
+    with_sources(tmp_path)
+    (tmp_path / "sources.yml").write_text(SOURCES.replace("files: [sources/census.pdf]", "files: [{file: sources/census.pdf, title: Census scan}]"))
+    opened = []
+    monkeypatch.setattr(evidence, "open_externally", lambda target: opened.append(target))
+
+    async def script(pilot, app):
+        app.open_source("census-1851")
+        await pilot.pause()
+        await highlight(pilot, app, "title: Census scan", "#source-record")
+        await pilot.press("o")
+        await pilot.pause()
+
+    drive(tmp_path, script)
+    assert opened == [str(tmp_path / "media" / "sources" / "census.pdf")]
+
+
+def test_a_title_with_a_backslash_shows_as_written(tmp_path):
+    folder(tmp_path, site=SITE4, extra={"sources.yml": "s1:\n  title: 'ends with backslash\\'\n"})
+
+    async def script(pilot, app):
+        app.open_source("s1")
+        await pilot.pause()
+        return str(app.screen.query_one("#source-head").content)
+
+    shown = drive(tmp_path, script)
+    assert "ends with backslash\\" in shown and "[/b]" not in shown
+
+
+def test_unreadable_sources_are_refused_before_anything_is_asked(tmp_path):
+    with_sources(tmp_path)
+    (tmp_path / "sources.yml").write_bytes(b"s1:\n  title: caf\xe9\n")
+
+    async def script(pilot, app):
+        notes = []
+        app.notify = lambda message, **kw: notes.append(message)
+        await pilot.press("f3")
+        await pilot.press("n")
+        await pilot.pause()
+        return screen_name(app), notes
+
+    name, notes = drive(tmp_path, script)
+    assert name == "SourcesScreen" and "cannot be read in full" in notes[-1]
+
+
+def test_a_couple_without_a_record_is_not_offered_an_attachment(tmp_path):
+    family = FAMILY.replace(
+        "byron-george + milbanke-annabella:\n  events:\n    - {type: marriage, date: 1815-01-02, place: \"Seaham, England\"}\n\n", ""
+    )
+    with_sources(tmp_path, family=family)
+
+    async def script(pilot, app):
+        app.open_person("byron-george")
+        await pilot.pause()
+        await highlight(pilot, app, "Annabella")
+        await pilot.press("a")
+        await pilot.pause()
+        return "\n".join(option_texts(app, "#fields"))
+
+    assert "attach a file or link" not in drive(tmp_path, script)

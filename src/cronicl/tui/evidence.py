@@ -39,6 +39,14 @@ def stage(app, build) -> Plan | None:
     return plan
 
 
+def sources_ready(app) -> bool:
+    """False, with the reason shown, when sources.yml cannot be read in full: every evidence edit would be refused."""
+    if app.family.tree.sources_broken:
+        app.notify("sources.yml cannot be read in full; run cronicl check and fix it first", severity="error")
+        return False
+    return True
+
+
 def location(data_dir: Path, value: str) -> str | None:
     """What `o` opens for a `media` or source file value: the web address as it is, or the file under `media/` (None
     when it is not there)."""
