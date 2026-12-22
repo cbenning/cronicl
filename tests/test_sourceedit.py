@@ -240,3 +240,72 @@ def test_the_preview_names_each_copy_and_shows_the_diff(tmp_path, write):
     text = preview(tmp_path, plan_attach(tmp_path, "ada", str(photo)))
     assert "copy" in text and "2.5 KB" in text and "+++ b/family.yml" in text and "media" in text
     assert "ada/p.jpg" in text
+
+
+# ---- review fixes --------------------------------------------------------------------------------------------------
+def test_one_fact_named_twice_is_cited_once(tmp_path, write):
+    folder(tmp_path, write)
+    plan = plan_cite(tmp_path, "census", ["ada.birth", "ada.birth", "will + ada.marriage", "ada + will.marriage"])
+    apply(plan)
+    tree, _ = load_tree(tmp_path)
+    assert [c.source for c in tree.people["ada"].birth.citations] == [None, "census"]
+    assert (tmp_path / "family.yml").read_text().count("source: census") == 2
+
+
+def test_a_byte_order_mark_in_site_yml_does_not_double_the_version(tmp_path, write):
+    folder(tmp_path, write, version=3)
+    (tmp_path / "site.yml").write_bytes(b"\xef\xbb\xbfschema_version: 3\ntitle: T\n")
+    apply(plan_source_add(tmp_path, "Census"))
+    assert (tmp_path / "site.yml").read_text(encoding="utf-8").count("schema_version") == 1
+    assert "W-DUPLICATE-KEY" not in codes(tmp_path)
+
+
+def test_an_unreadable_schema_version_refuses(tmp_path, write):
+    folder(tmp_path, write, version=5)
+    with pytest.raises(EditError, match="schema_version"):
+        plan_source_add(tmp_path, "Census")
+
+
+def test_a_crlf_sources_file_stays_crlf_and_an_empty_mapping_is_replaced(tmp_path, write):
+    folder(tmp_path, write, sources=None)
+    (tmp_path / "sources.yml").write_bytes(b"census:\r\n  title: Census\r\n")
+    apply(plan_source_add(tmp_path, "Parish"))
+    raw = (tmp_path / "sources.yml").read_bytes()
+    assert raw.count(b"\n") == raw.count(b"\r\n") and b"parish:" in raw
+    (tmp_path / "sources.yml").write_text("{}\n")
+    apply(plan_source_add(tmp_path, "Parish"))
+    assert list(load_tree(tmp_path)[0].sources) == ["parish"]
+
+
+def test_file_names_that_would_not_read_back_are_refused(tmp_path, write):
+    folder(tmp_path, write)
+    odd = tmp_path / "scan.txt "
+    odd.write_text("x")
+    with pytest.raises(EditError, match="usable file name"):
+        plan_attach(tmp_path, "ada", str(odd))
+
+
+def test_a_link_under_media_that_leaves_it_is_not_taken_for_the_same_file(tmp_path, write):
+    folder(tmp_path / "f", write)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x")
+    (tmp_path / "f" / "media" / "ada").mkdir(parents=True)
+    (tmp_path / "f" / "media" / "ada" / "outside.txt").symlink_to(outside)
+    apply(plan_attach(tmp_path / "f", "ada", str(outside)))
+    assert (tmp_path / "f" / "media" / "ada" / "outside-2.txt").read_text() == "x"
+    assert "W-MEDIA-UNSAFE" not in codes(tmp_path / "f")
+
+
+def test_the_same_file_named_twice_is_one_file_of_the_source(tmp_path, write):
+    folder(tmp_path, write)
+    scan = tmp_path / "scan.pdf"
+    scan.write_bytes(b"%PDF")
+    apply(plan_source_add(tmp_path, "Census 1851", files=[str(scan), str(scan)], repository=" "))
+    source = load_tree(tmp_path)[0].sources["census-1851"]
+    assert [f.file for f in source.files] == ["sources/census-1851.pdf"] and source.repository is None
+
+
+def test_a_couple_is_told_to_cite_a_marriage_not_a_birth(tmp_path, write):
+    folder(tmp_path, write)
+    with pytest.raises(EditError, match=r"ada \+ will\.marriage"):
+        plan_cite(tmp_path, "census", ["ada + will"])

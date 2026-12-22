@@ -52,6 +52,8 @@ def schema_version_of(site: dict) -> int:
 
 def with_schema_version(text: str, version: int) -> str:
     """site.yml text saying `schema_version: <version>` unless it names a later one, the rest as it was."""
+    if text.startswith("\ufeff"):
+        return "\ufeff" + with_schema_version(text[1:], version)
     found = re.search(r"(?m)^schema_version:[ \t]*[\"']?(\d*)[\"']?", text)
     if found:
         if found.group(1) and int(found.group(1)) >= version:

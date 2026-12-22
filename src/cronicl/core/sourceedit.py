@@ -135,6 +135,8 @@ class _Session:
         self.tree, self.issues = load_tree(self.dir)
         if not self.tree.people:
             raise EditError("the family is empty or cannot be read; run cronicl check")
+        if any(issue.code == "E-SCHEMA-VERSION" for issue in self.issues):
+            raise EditError("site.yml has a schema_version this version of cronicl does not read; run cronicl check")
         if self.tree.sources_broken:
             raise EditError("sources.yml cannot be read in full; run cronicl check and fix it first")
         self.plan = Plan()
@@ -181,14 +183,16 @@ class _Session:
             relative = f"{stem}{'' if n == 1 else f'-{n}'}{dot}{ext}"
             destination = self.dir / MEDIA_DIR / relative
             if destination in self.staged:
+                if self.plan.changes[destination] == data:
+                    return relative  # the same file, named twice
                 n += 1
             elif destination.is_file():
-                if destination.read_bytes() == data:
+                if destination.resolve().is_relative_to(media) and destination.read_bytes() == data:
                     return relative  # the same file is already there
                 n += 1
             else:
                 break
-        if not safe_relative(relative):
+        if not safe_relative(relative) or any(part != part.strip() for part in relative.split("/")):
             raise EditError(f"{name_in_media!r} is not a usable file name under media/")
         self.staged.add(destination)
         self.plan.changes[destination] = data
@@ -224,9 +228,14 @@ def _new_source(session: _Session, title: str, *, source_id: str | None, files, 
         chosen = source_id
     else:
         chosen = unique_id(slugify(title) or "source", set(existing))
-    source = Source(id=chosen, title=title, author=author or None, publication=publication or None, repository=repository or None)
+    source = Source(
+        id=chosen, title=title, author=(author or "").strip() or None, publication=(publication or "").strip() or None,
+        repository=(repository or "").strip() or None,
+    )
     for given in files:
-        source.files.append(MediaRef(file=session.media_path(given, f"sources/{chosen}{Path(given).suffix.lower()}")))
+        ref = MediaRef(file=session.media_path(given, f"sources/{chosen}{Path(given).suffix.lower()}"))
+        if ref not in source.files:
+            source.files.append(ref)
     source.links += [MediaRef(url=_check_link(url)) for url in links]
     return source
 
@@ -235,7 +244,10 @@ def _stage_source(session: _Session, source: Source) -> None:
     block = emit.sources([source])
     path = session.dir / SOURCES_FILE
     current = session.text(path)
-    joined = (current if not current.strip() else current.rstrip("\n") + "\n\n") + block
+    if current.strip() == "{}":
+        current = ""
+    newline = "\r\n" if "\r\n" in current else "\n"
+    joined = (current if not current.strip() else current.rstrip("\r\n") + newline * 2) + block.replace("\n", newline)
     session.put(path, joined)
     session.plan.notes.append(f"{SOURCES_FILE}: add {source.id}")
 
@@ -263,9 +275,14 @@ def _already_cites(session: _Session, target: Target, source_id: str, page: str 
     return any(c.source == source_id and c.page == wanted for c in found)
 
 
+def _whole_record(target: Target) -> EditError:
+    example = "marriage" if " + " in target.label else "birth"
+    return EditError(f"{target.label} is a whole record; cite a fact of it (for example {target.label}.{example})")
+
+
 def _cite(session: _Session, source_id: str, target: Target, page: str | None) -> None:
     if not target.is_fact:
-        raise EditError(f"{target.label} is a whole record; cite a fact of it (for example {target.label}.birth)")
+        raise _whole_record(target)
     where = f"{source_id} cited on {target.label}" + (f", {page.strip()}" if page and page.strip() else "")
     if _already_cites(session, target, source_id, page):
         session.plan.notes.append(f"{target.label} already cites {source_id}; unchanged")
@@ -279,6 +296,7 @@ def plan_cite(data_dir: Path, source_id: str, targets: list[str], page: str | No
         known = ", ".join(sorted(session.tree.sources)) or "none yet"
         raise EditError(f"no source {source_id!r}; the sources are: {known} (cronicl source add makes one)")
     found = [resolve_target(session.tree, session.dir, spec) for spec in targets]  # every target before any edit
+    found = list({(t.path, t.key, t.steps): t for t in found}.values())  # `ada.birth` named twice is one fact
     session.require_version_4()
     for target in found:
         _cite(session, source_id, target, page)
@@ -292,7 +310,7 @@ def plan_cite_new(
     session = _Session(data_dir)
     found = resolve_target(session.tree, session.dir, target)
     if not found.is_fact:
-        raise EditError(f"{found.label} is a whole record; cite a fact of it (for example {found.label}.birth)")
+        raise _whole_record(found)
     source = _new_source(
         session, title, source_id=source_id, files=files, links=links, author=author, publication=publication, repository=repository
     )

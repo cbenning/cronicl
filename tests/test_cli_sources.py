@@ -106,3 +106,16 @@ def test_show_lists_a_couple_records_media(tmp_path, write, capsys):
     for who in ("ada", "will"):
         assert run("show", who, "-C", tmp_path) == 0
         assert "media: https://example.org/wedding" in capsys.readouterr().out
+
+
+def test_source_show_counts_every_citation_and_numbers_repeated_facts(tmp_path, write, capsys):
+    folder(tmp_path, write, "census:\n  title: Census\n")
+    for page in ("1", "2"):
+        assert run("cite", "census", "ada.birth", "--page", page, "-C", tmp_path, "-a") == 0
+    assert run("cite", "census", "ada.residence:2", "ada + will.marriage", "--page", "a\nb", "-C", tmp_path, "-a") == 0
+    capsys.readouterr()
+    assert run("source", "show", "census", "-C", tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "cited by 4:" in out and "ada.residence:2  " in out and "ada + will.marriage  " in out and "a b" in out
+    assert run("source", "list", "-C", tmp_path) == 0
+    assert "cited 4x" in capsys.readouterr().out

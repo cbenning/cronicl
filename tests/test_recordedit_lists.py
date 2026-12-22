@@ -263,3 +263,53 @@ def test_an_item_can_be_added_inside_an_entry_of_events():
 def test_a_missing_event_is_refused():
     with pytest.raises(EditRefused):
         list_append("a:\n  events:\n    - {type: residence}\n", ("a", "events", 4, "cite"), "x")
+
+
+LONG_TEXT = (
+    "ada:\n  # about ada\n  name: {given: Ada}   # her name\n"
+    '  birth: {date: 1815-12-10, place: "London, England, United Kingdom"}   # born\n'
+    "  # between\n  death: 1852-11-27   # died\n"
+    "  events:\n    # events\n    - {type: residence, date: 1840, place: Ockham, cite: [Parish register, Rate book 1840]}   # c1\n"
+    "    - {type: residence, date: 1850}\n"
+)
+CITE = {"source": "a-long-source-id-for-a-test", "page": "folio 12 part two of three"}
+
+
+def comments(text):
+    return [line.split("#", 1)[1].strip() for line in text.splitlines() if "#" in line]
+
+
+def test_a_long_flow_fact_is_laid_out_alone_and_every_comment_stays():
+    out = list_append(LONG_TEXT, ("ada", "birth", "cite"), CITE)
+    assert comments(out) == comments(LONG_TEXT)
+    assert out.splitlines()[:3] == LONG_TEXT.splitlines()[:3]
+    assert "  birth:  # born\n    date: 1815-12-10\n" in out
+    assert "    cite:\n      - {source: a-long-source-id-for-a-test, page: folio 12 part two of three}\n" in out
+    assert out.endswith("    - {type: residence, date: 1850}\n")
+    assert record_data(out, "ada")["birth"]["cite"] == [CITE]
+
+
+def test_a_long_flow_event_is_laid_out_alone_and_every_comment_stays():
+    out = list_append(LONG_TEXT, ("ada", "events", 0, "cite"), CITE)
+    assert comments(out) == comments(LONG_TEXT)
+    assert "  birth: {date: 1815-12-10" in out and "    - type: residence  # c1\n" in out
+    assert record_data(out, "ada")["events"][0]["cite"] == ["Parish register", "Rate book 1840", CITE]
+    assert record_data(out, "ada")["events"][1] == {"type": "residence", "date": "1850"}
+
+
+def test_a_long_flow_list_in_a_block_fact_becomes_a_block_list():
+    text = "ada:\n  birth:\n    date: 1815\n    cite: [Parish register of St Mary the Virgin, Ockham, Surrey, Rate book 1840]   # c\n"
+    out = list_append(text, ("ada", "birth", "cite"), CITE)
+    assert "    cite:  # c\n      - Parish register" in out
+    assert record_data(out, "ada")["birth"]["cite"][-1] == CITE
+
+
+def test_a_long_flow_fact_keeps_a_crlf_file_crlf():
+    out = list_append(LONG_TEXT.replace("\n", "\r\n"), ("ada", "birth", "cite"), CITE)
+    assert out.count("\n") == out.count("\r\n") and comments(out) == comments(LONG_TEXT.replace("\n", "\r\n"))
+
+
+def test_a_one_line_record_is_still_rewritten_whole():
+    text = "ada: {name: {given: Ada}, birth: {date: 1815, place: London, England, cite: [A, B, C, D, E, F, G, H, I, J, K, L]}}\n"
+    out = list_append(text, ("ada", "birth", "cite"), CITE)
+    assert record_data(out, "ada")["birth"]["cite"][-1] == CITE

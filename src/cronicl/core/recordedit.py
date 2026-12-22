@@ -177,11 +177,11 @@ def _entry(indent: str, key: str, value, nl: str) -> list[str]:
             return [one]
         return [f"{indent}{key}:"] + [line for k, v in value.items() for line in _entry(indent + "  ", k, v, nl)]
     if isinstance(value, list):
-        if value and all(isinstance(v, dict) for v in value):
+        if value and any(isinstance(v, dict) for v in value):
             lines = [f"{indent}{key}:"]
             for item in value:
-                one = f"{indent}  - {_inline(item)}"
-                if len(one) <= LONG + 20:
+                one = f"{indent}  - {_inline(item) if isinstance(item, (dict, list)) else quote(str(item), flow=False)}"
+                if len(one) <= LONG + 20 or not isinstance(item, dict):
                     lines.append(one)
                 else:
                     pairs = list(item.items())
@@ -271,6 +271,9 @@ def set_value(text: str, path: tuple, value: str) -> str:
     try:
         return _set_value(text, path, value)
     except _NeedsRewrite as fallback:
+        relaid = _relayout_flow(text, path[:-1], lambda data: _set_plain(data, path[1:], value))
+        if relaid is not None:
+            return relaid
         data = record_data(text, fallback.record)
         _set_plain(data, path[1:], value)
         return rewrite_record(text, fallback.record, data)
@@ -474,6 +477,9 @@ def set_value_any(text: str, path: tuple, value) -> str:
     try:
         return bom + _insert_into(body, root, trail, path[:-1], path[-1], value, newline_of(body))
     except _NeedsRewrite as fallback:
+        relaid = _relayout_flow(text, path[:-1], lambda data: _set_plain(data, path[1:], value))
+        if relaid is not None:
+            return relaid
         data = record_data(text, fallback.record)
         _set_plain(data, path[1:], value)
         return rewrite_record(text, fallback.record, data)
@@ -576,12 +582,62 @@ def list_add(text: str, path: tuple, item) -> str:
     try:
         return _list_add(text, path, item)
     except _NeedsRewrite as fallback:
+        def append(data: dict) -> None:
+            node = data
+            for step in path[1:-1]:
+                node = node[step]
+            node.setdefault(path[-1], []).append(item)
+
+        relaid = _relayout_flow(text, path, append)
+        if relaid is not None:
+            return relaid
         data = record_data(text, fallback.record)
-        node = data
-        for step in path[1:-1]:
-            node = node[step]
-        node.setdefault(path[-1], []).append(item)
+        append(data)
         return rewrite_record(text, fallback.record, data)
+
+
+def _relayout_flow(text: str, path: tuple, edit) -> str | None:
+    """Make a change to a flow collection that has grown too long, by laying out only the outermost flow collection
+    on `path` (a `birth: {...}` entry, a `- {...}` event) in block style. The rest of the record, its comments
+    included, stays as written. `edit(data)` makes the change in the record as plain data. None when the record
+    itself is the flow collection, or something but a comment follows it."""
+    bom, body = split_bom(text)
+    trail = _walk(mapping_root(body), path)
+    top = next((i for i in range(1, len(trail)) if trail[i][1].flow_style), None)
+    if top is None:
+        return None
+    key_node, node = trail[top]
+    data = record_data(text, path[0])
+    edit(data)
+    value = data
+    for step in path[1:top + 1]:
+        value = value[step]
+    nl = newline_of(body)
+    start = (key_node or node).start_mark.index
+    first = _line_start(body, start)
+    before = body[first:start]
+    end = body.find("\n", node.end_mark.index)
+    end = len(body) if end == -1 else end - (body[end - 1:end] == "\r")  # a CRLF stays with the line after
+    comment = body[node.end_mark.index:end].strip()
+    if comment and not comment.startswith("#"):
+        return None
+    if key_node is not None:
+        if before.strip():
+            return None
+        key_text = body[key_node.start_mark.index:key_node.end_mark.index]
+        if isinstance(value, list):
+            lines = [f"{before}{key_text}:"] + [f"{before}  - {_item_flow(i)}" for i in value]
+        else:
+            lines = _entry(before, key_text, value, nl)
+    else:
+        if before.strip() != "-" or not isinstance(value, dict) or not value:
+            return None
+        indent = before[:before.rindex("-")]
+        lines = [line for k, v in value.items() for line in _entry(indent + "  ", k, v, nl)]
+        lines[0] = indent + "- " + lines[0][len(indent) + 2:]
+    if comment:
+        lines[0] += "  " + comment
+    return bom + body[:first] + nl.join(lines) + body[end:]
 
 
 def list_append(text: str, path: tuple, item) -> str:
