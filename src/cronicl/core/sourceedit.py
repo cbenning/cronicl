@@ -7,6 +7,7 @@ caller previews the plan, or hands `plan.changes` to `safewrite.write_files`, wh
 from __future__ import annotations
 
 import difflib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,11 +18,29 @@ from .recordedit import EditRefused, couple_key, list_append
 from .slug import is_valid_id, slugify, unique_id
 from .sourcecheck import link_problem
 from .sources import SOURCES_FILE, MediaRef, Source, is_url, parse_cites, parse_media
+from .model import Tree
 from .store import load_tree, with_schema_version
 from .textvalues import normal_type
 from .yamltext import Mapping, Sequence, load_text
 
 MEDIA_DIR = "media"
+
+
+@dataclass
+class Workspace:
+    """The folder as the plan reads it: the tree, the text of a file and the bytes of a file that is waiting to be
+    written. By default that is what is on disk; the TUI hands in what it has staged."""
+
+    data_dir: Path
+    tree: Tree
+    issues: list
+    read: Callable[[Path], str]  # a file's text, "" when it does not exist
+    pending: Callable[[Path], bytes | None] = lambda path: None  # a document the plan of an earlier edit would copy
+
+
+def disk_workspace(data_dir: Path) -> Workspace:
+    tree, issues = load_tree(Path(data_dir))
+    return Workspace(Path(data_dir), tree, issues, lambda path: path.read_bytes().decode("utf-8") if path.is_file() else "")
 
 
 @dataclass
@@ -130,9 +149,10 @@ def resolve_target(tree, data_dir: Path, spec: str) -> Target:
 class _Session:
     """The folder as read, and the files changed so far (a file edited twice keeps both edits)."""
 
-    def __init__(self, data_dir: Path) -> None:
-        self.dir = Path(data_dir)
-        self.tree, self.issues = load_tree(self.dir)
+    def __init__(self, workspace: Path | Workspace) -> None:
+        self.workspace = workspace if isinstance(workspace, Workspace) else disk_workspace(workspace)
+        self.dir = self.workspace.data_dir
+        self.tree, self.issues = self.workspace.tree, self.workspace.issues
         if not self.tree.people:
             raise EditError("the family is empty or cannot be read; run cronicl check")
         if any(issue.code == "E-SCHEMA-VERSION" for issue in self.issues):
@@ -145,7 +165,7 @@ class _Session:
     def text(self, path: Path) -> str:
         if path in self.plan.changes:
             return self.plan.changes[path]  # type: ignore[return-value]
-        return path.read_bytes().decode("utf-8") if path.is_file() else ""
+        return self.workspace.read(path)
 
     def put(self, path: Path, text: str) -> None:
         self.plan.changes[path] = text
@@ -185,6 +205,10 @@ class _Session:
             if destination in self.staged:
                 if self.plan.changes[destination] == data:
                     return relative  # the same file, named twice
+                n += 1
+            elif (waiting := self.workspace.pending(destination)) is not None:
+                if waiting == data:
+                    return relative  # an earlier edit of this session copies the same file there
                 n += 1
             elif destination.is_file():
                 if destination.resolve().is_relative_to(media) and destination.read_bytes() == data:
@@ -255,7 +279,7 @@ def _stage_source(session: _Session, source: Source) -> None:
 
 
 def plan_source_add(
-    data_dir: Path, title: str, *, source_id: str | None = None, files=(), links=(), author=None, publication=None, repository=None,
+    data_dir: Path | Workspace, title: str, *, source_id: str | None = None, files=(), links=(), author=None, publication=None, repository=None,
 ) -> Plan:
     session = _Session(data_dir)
     source = _new_source(
@@ -292,7 +316,7 @@ def _cite(session: _Session, source_id: str, target: Target, page: str | None) -
     session.append_to_list(target, "cite", _cite_item(source_id, page), where)
 
 
-def plan_cite(data_dir: Path, source_id: str, targets: list[str], page: str | None = None) -> Plan:
+def plan_cite(data_dir: Path | Workspace, source_id: str, targets: list[str], page: str | None = None) -> Plan:
     session = _Session(data_dir)
     if source_id not in session.tree.sources:
         known = ", ".join(sorted(session.tree.sources)) or "none yet"
@@ -306,7 +330,7 @@ def plan_cite(data_dir: Path, source_id: str, targets: list[str], page: str | No
 
 
 def plan_cite_new(
-    data_dir: Path, target: str, title: str, *, source_id: str | None = None, files=(), links=(), page: str | None = None,
+    data_dir: Path | Workspace, target: str, title: str, *, source_id: str | None = None, files=(), links=(), page: str | None = None,
     author=None, publication=None, repository=None,
 ) -> Plan:
     session = _Session(data_dir)
@@ -323,7 +347,7 @@ def plan_cite_new(
 
 
 # ---- attach --------------------------------------------------------------------------------------------------------
-def plan_attach(data_dir: Path, target: str, what: str, title: str | None = None) -> Plan:
+def plan_attach(data_dir: Path | Workspace, target: str, what: str, title: str | None = None) -> Plan:
     session = _Session(data_dir)
     found = resolve_target(session.tree, session.dir, target)
     if is_url(what):
@@ -342,6 +366,47 @@ def plan_attach(data_dir: Path, target: str, what: str, title: str | None = None
     item = {field_name: value, "title": title.strip()} if title and title.strip() else value
     session.append_to_list(found, "media", item, f"{value} attached to {found.label}")
     return session.plan
+
+
+def plan_source_attach(data_dir: Path | Workspace, source_id: str, what: str) -> Plan:
+    """Add a file (copied to `media/sources/<id>.<ext>`) or a web link to an existing source."""
+    session = _Session(data_dir)
+    source = session.tree.sources.get(source_id)
+    if source is None:
+        known = ", ".join(sorted(session.tree.sources)) or "none yet"
+        raise EditError(f"no source {source_id!r}; the sources are: {known}")
+    if is_url(what):
+        value, key, have = _check_link(what), "links", [ref.url for ref in source.links]
+    else:
+        value = session.media_path(what, f"sources/{source_id}{Path(what).suffix.lower()}")
+        key, have = "files", [ref.file for ref in source.files]
+    if value in have:
+        return Plan(notes=[f"{source_id} already has {value}; unchanged"])
+    session.require_version_4()
+    target = Target(source_id, session.dir / SOURCES_FILE, source_id, (), None, source_id)
+    session.append_to_list(target, key, value, f"{value} added to {source_id}")
+    return session.plan
+
+
+def fact_spec(key: str, record: dict, path: tuple) -> str | None:
+    """How `cite` and `attach` name the fact that the row at `path` (below the record `key`, as the TUI numbers it)
+    belongs to: `ada.birth`, `ada.residence:2`, `a + b.marriage`; None for a row that is not part of a fact."""
+    steps = path[1:]
+    if not steps:
+        return None
+    if steps[0] in ("birth", "death") and " + " not in key:
+        return f"{key}.{steps[0]}"
+    events = record.get("events")
+    if steps[0] != "events" or len(steps) < 2 or not isinstance(steps[1], int) or not isinstance(events, list):
+        return None
+    kinds = [normal_type(entry.get("type")) if isinstance(entry, dict) else "" for entry in events]
+    if steps[1] >= len(kinds) or not kinds[steps[1]]:
+        return None
+    kind = kinds[steps[1]]
+    if kind in ("birth", "death"):
+        return None  # `ada.birth` names the field of that name, not this event
+    same = [i for i, other in enumerate(kinds) if other == kind]
+    return f"{key}.{kind}" + (f":{same.index(steps[1]) + 1}" if len(same) > 1 else "")
 
 
 # ---- showing a plan ------------------------------------------------------------------------------------------------

@@ -112,5 +112,6 @@ class Tree:
     site: dict = field(default_factory=dict)
     sources: dict[str, Source] = field(default_factory=dict)
     sources_broken: bool = False  # sources.yml could not be read in full, so a citation of an id may name a rejected one
+    pending_media: frozenset = frozenset()  # media paths a file the TUI has staged will provide, though they are not on disk yet
     schema_version: int = 3  # the format version site.yml declares (3 when it does not say)
     data_dir: Path | None = None

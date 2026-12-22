@@ -10,6 +10,9 @@ from textual.widgets import Footer, OptionList, Static
 from textual.widgets.option_list import Option
 
 from ...core.relations import all_children, all_parents
+from ...core.sourceedit import fact_spec, plan_attach, plan_cite, plan_cite_new
+from ...core.sourcereport import source_rows
+from ..evidence import open_value, sources_ready, stage
 from ..session import Unreadable
 from ...core.recordedit import EditRefused, add_couple_event, couple_key, list_add, list_append, record_data, record_text, remove, set_value
 from ..recordview import Row, build
@@ -18,6 +21,8 @@ from .editors import ChoiceEditor, PeoplePicker, TextEditor, ancestors, editor_f
 from .modals import Confirm, Prompt
 from .palette import VALUE_EVENT_TYPES, PaletteScreen, build_entries
 from .raw import RawScreen
+from .sources import NEW as NEW_SOURCE
+from .sources import SourcePicker, ask_new_source
 
 
 def row_text(row: Row, indent_extra: int = 0, width: int = 80) -> Text:
@@ -51,7 +56,7 @@ class PersonScreen(Screen):
         Binding("ctrl+e", "raw", "Raw YAML"),
         Binding("w", "warnings", "Warnings"),
         Binding("question_mark", "app.help", "Help", show=False),
-        Binding("o", "open_partner", "Open partner"),
+        Binding("o", "open", "Open"),
         Binding("ctrl+q", "app.quit", "Quit"),
     ]
 
@@ -293,10 +298,35 @@ class PersonScreen(Screen):
     def action_warnings(self) -> None:
         self.app.open_warnings()
 
-    def action_open_partner(self) -> None:
+    def action_open(self) -> None:
+        """Open the file or link of the line, the source it cites, or else the partner."""
         target = self._target()
-        if target and target[0] in ("partner", "couple_row"):
+        media = self._media_value(target)
+        if media:
+            open_value(self.app, media)
+        elif (source := self._source_value(target)) is not None:
+            self.app.open_source(source)
+        elif target and target[0] in ("partner", "couple_row"):
             self._leave(lambda pid=target[1]: self.app.open_person(pid))
+
+    @staticmethod
+    def _media_value(target) -> str | None:
+        """The file or web address on the line when it is one of a `media` list or a portrait."""
+        if not target or target[0] not in ("row", "couple_row") or target[-1].kind != "text":
+            return None
+        row = target[-1]
+        steps = row.path[1:]
+        if steps == ("portrait",) or ("media" in steps and (isinstance(steps[-1], int) or steps[-1] in ("file", "url"))):
+            return row.raw or row.value
+        return None
+
+    def _source_value(self, target) -> str | None:
+        """The id of the source when the line is the `source` of a citation."""
+        if not target or target[0] not in ("row", "couple_row") or target[-1].kind != "text":
+            return None
+        row = target[-1]
+        found = row.raw or row.value
+        return found if row.path[-1:] == ("source",) and "cite" in row.path and found in self.family.tree.sources else None
 
     def _leave(self, then) -> None:
         """Run `then` (leave this person) once any staged changes have been written or discarded."""
@@ -367,11 +397,14 @@ class PersonScreen(Screen):
             events = data.get("events") or []
             if event_index < len(events) and isinstance(events[event_index], dict):
                 event_has = set(events[event_index])
-        entries = build_entries(kind, present, parent_count, event_index, event_has, adoptive_count)
+        fact = None
+        if target and target[0] in ("row", "couple_row"):
+            fact = fact_spec(key, data, target[-1].path)
+        entries = build_entries(kind, present, parent_count, event_index, event_has, adoptive_count, fact is not None, kind == "person" or self.family.couple_key_text(self.pid, partner) is not None)
         title = f"Add to {self.family.name_of(self.pid)}" if kind == "person" else f"Add to the couple {self.family.name_of(self.pid)} + {self.family.name_of(partner)}"
-        self.app.push_screen(PaletteScreen(title, entries), lambda action: self._palette_chosen(action, (kind, partner, key, source)))
+        self.app.push_screen(PaletteScreen(title, entries), lambda action: self._palette_chosen(action, (kind, partner, key, source), fact))
 
-    def _palette_chosen(self, action, context) -> None:
+    def _palette_chosen(self, action, context, fact: str | None = None) -> None:
         if action is None:
             return
         kind, partner, key, source = context
@@ -389,6 +422,47 @@ class PersonScreen(Screen):
             self._add_partner()
         elif name == "child":
             self._add_child()
+        elif name == "cite":
+            self._cite(fact)
+        elif name == "attach":
+            self._attach_media(fact or key)
+
+    # ---- evidence ----------------------------------------------------------------------------------------------------
+    def _cite(self, fact: str) -> None:
+        """Cite a source (an existing one, or a new one made on the spot) for `fact`, asking for the page."""
+        if not sources_ready(self.app):
+            return
+        def chosen(source_id) -> None:
+            if source_id is None:
+                return
+            if source_id == NEW_SOURCE:
+                ask_new_source(self.app, lambda title, files, links: self._cite_new(fact, title, files, links))
+            else:
+                self._ask_page(f"Page or detail in {source_id} (optional)", lambda page: stage(self.app, lambda ws: plan_cite(ws, source_id, [fact], page or None)))
+
+        self.app.push_screen(SourcePicker(f"Cite a source for {fact}", source_rows(self.family.tree)), chosen)
+
+    def _cite_new(self, fact: str, title: str, files: list[str], links: list[str]) -> None:
+        self._ask_page(
+            "Page or detail in the new source (optional)",
+            lambda page: stage(self.app, lambda ws: plan_cite_new(ws, fact, title, files=files, links=links, page=page or None)),
+        )
+
+    def _ask_page(self, question: str, then) -> None:
+        self.app.push_screen(TextEditor(question, "", hint="Enter accepts · leave empty to skip · Esc cancels"), lambda page: page is not None and then(page))
+
+    def _attach_media(self, target: str) -> None:
+        """Attach a file (copied into media/) or a web link to `target`, then ask for an optional title."""
+        if not sources_ready(self.app):
+            return
+        def located(what) -> None:
+            if what:
+                self.app.push_screen(
+                    TextEditor("Title (optional)", "", hint="Enter attaches · leave empty to skip · Esc cancels"),
+                    lambda title: title is not None and stage(self.app, lambda ws: plan_attach(ws, target, what, title or None)),
+                )
+
+        self.app.push_screen(TextEditor(f"A file on this computer or a web address to attach to {target}", "", hint="Enter accepts · Esc cancels"), located)
 
     def _add_field(self, field, key: str, source: str) -> None:
         steps = tuple(field.path.split("."))

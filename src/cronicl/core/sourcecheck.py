@@ -75,7 +75,7 @@ def link_problem(ref: MediaRef, owner: str, path: str) -> Issue | None:
 def _file_problem(ref: MediaRef, owner: str, path: str, tree: Tree) -> Issue | None:
     if not safe_relative(ref.file):
         return Issue("W-MEDIA-UNSAFE", f"{owner}{ref.file!r} must be a path inside media/", path, ref.line)
-    if tree.data_dir is None:
+    if tree.data_dir is None or ref.file in tree.pending_media:
         return None
     media_dir = tree.data_dir / "media"
     found = resolve(media_dir, ref.file)
@@ -105,6 +105,20 @@ def _media_issue(ref: MediaRef, owner: str, path: str, tree: Tree) -> Issue | No
 def _media_issues(refs: list[MediaRef], owner: str, path: str, tree: Tree) -> list[Issue]:
     found = (_media_issue(ref, owner, path, tree) for ref in refs)
     return [issue for issue in found if issue is not None]
+
+
+def media_files(tree: Tree) -> set[str]:
+    """Every file under `media/` that a person, couple, fact, citation or source names."""
+    scratch: list[Issue] = []
+    refs: list[MediaRef] = []
+    for person in tree.people.values():
+        for mapping, owner, path, can_cite in carriers(person):
+            refs += parse_media(mapping.get("media"), scratch, owner, path, None)
+            for citation in parse_cites(mapping.get("cite") if can_cite else None, tree.sources, scratch, owner, path, None):
+                refs += citation.media
+    for source in tree.sources.values():
+        refs += source.files
+    return {ref.file for ref in refs if ref.file}
 
 
 def source_issues(tree: Tree) -> list[Issue]:

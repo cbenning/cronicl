@@ -42,6 +42,7 @@ class FinderScreen(Screen):
         Binding("escape", "clear", "Clear"),
         Binding("ctrl+n", "new_person", "New person"),
         Binding("f2", "warnings", "Warnings"),
+        Binding("f3", "sources", "Sources"),
         Binding("f1", "help", "Help"),
         Binding("ctrl+q", "app.quit", "Quit"),
     ]
@@ -126,6 +127,9 @@ class FinderScreen(Screen):
 
     def action_warnings(self) -> None:
         self.app.open_warnings()
+
+    def action_sources(self) -> None:
+        self.app.open_sources()
 
     def action_help(self) -> None:
         self.app.open_help()
