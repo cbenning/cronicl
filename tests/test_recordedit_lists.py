@@ -362,3 +362,29 @@ def test_a_flow_cite_that_is_the_first_key_of_a_block_item_is_laid_out_alone():
     out = list_append(text, ("ada", "events", 0, "cite"), CITE)
     assert comments(out) == ["e", "c"] and "    - cite:  # c\n        - Parish register" in out
     assert record_data(out, "ada")["events"][0]["type"] == "residence"
+
+
+def test_a_hash_inside_a_bare_value_is_not_a_comment_and_nothing_else_is_lost():
+    text = (
+        "ada:  # the countess\n  birth: 1815-12-10  # per the register\n"
+        '  death:\n    date: 1852\n    cite: "Register #12"  # c\n    place: London  # where\n'
+    )
+    out = list_append(text, ("ada", "death", "cite"), {"source": "reg"})
+    assert all(f"# {note}" in out for note in ("the countess", "per the register", "c", "where"))
+    assert record_data(out, "ada")["death"]["cite"] == ["Register #12", {"source": "reg"}]
+    quoted = list_append("ada:\n  birth: 'a # b'  # c\n  death: 1900  # d\n", ("ada", "birth", "cite"), {"source": "reg"})
+    assert "# c" in quoted and "  death: 1900  # d\n" in quoted and record_data(quoted, "ada")["birth"]["date"] == "a # b"
+    empty = list_append('ada:\n  birth: ""  # c\n  death: 1900  # d\n', ("ada", "birth", "cite"), {"source": "reg"})
+    assert comments(empty) == ["c", "d"]
+
+
+def test_a_block_scalar_cite_is_extended_and_the_comments_around_it_stay():
+    text = "ada:\n  events:\n    - cite: |\n        Rate book\n      type: residence  # e\n      date: 1840  # d\n    # kept\n    - {type: residence}\n"
+    out = list_append(text, ("ada", "events", 0, "cite"), {"source": "reg"})
+    assert comments(out) == ["e", "d", "kept"]
+    assert record_data(out, "ada")["events"][0]["cite"] == ["Rate book\n", {"source": "reg"}]
+
+
+def test_a_comment_between_a_key_and_its_bare_value_goes_to_the_whole_record_fallback():
+    text = "ada:\n  birth:\n    # why\n    1815\n"
+    assert record_data(list_append(text, ("ada", "birth", "cite"), {"source": "reg"}), "ada")["birth"]["date"] == "1815"

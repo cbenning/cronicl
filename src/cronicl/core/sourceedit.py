@@ -19,7 +19,7 @@ from .sourcecheck import link_problem
 from .sources import SOURCES_FILE, MediaRef, Source, is_url, parse_cites, parse_media
 from .store import load_tree, with_schema_version
 from .textvalues import normal_type
-from .yamltext import Mapping, Sequence
+from .yamltext import Mapping, Sequence, load_text
 
 MEDIA_DIR = "media"
 
@@ -244,11 +244,10 @@ def _stage_source(session: _Session, source: Source) -> None:
     block = emit.sources([source])
     path = session.dir / SOURCES_FILE
     current = session.text(path)
-    lines = current.splitlines(keepends=True)
-    if any(line.strip().lstrip("\ufeff") == "{}" for line in lines) and all(
-        line.strip().lstrip("\ufeff") in ("", "{}") or line.lstrip().startswith("#") for line in lines
-    ):
-        current = "".join(line for line in lines if line.strip().lstrip("\ufeff") != "{}")  # an empty mapping, comments kept
+    bom = "\ufeff" if current.startswith("\ufeff") else ""
+    parsed = load_text(current.removeprefix(bom))
+    if not parsed.error and not parsed.data:  # no sources yet (`{}`, a bare `---`): keep the comments, drop the rest
+        current = bom + "".join(line for line in current.removeprefix(bom).splitlines(keepends=True) if line.lstrip().startswith("#"))
     newline = "\r\n" if "\r\n" in current else "\n"
     joined = (current if not current.strip() else current.rstrip("\r\n") + newline * 2) + block.replace("\n", newline)
     session.put(path, joined)

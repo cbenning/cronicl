@@ -596,6 +596,31 @@ def list_add(text: str, path: tuple, item) -> str:
         return rewrite_record(text, fallback.record, data)
 
 
+def _comment_in(text: str) -> bool:
+    """Whether `text`, a piece of YAML between two nodes or inside a flow collection, holds a `#` comment: a `#` after
+    white space (or at the start) that is not inside a quoted string."""
+    quote_mark = ""
+    previous = " "
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote_mark:
+            if char == "\\" and quote_mark == '"':
+                i += 1
+            elif char == quote_mark:
+                if quote_mark == "'" and text[i + 1:i + 2] == "'":
+                    i += 1
+                else:
+                    quote_mark = ""
+        elif char in "'\"" and (previous.isspace() or previous in "[{,:?-"):
+            quote_mark = char
+        elif char == "#" and previous.isspace():
+            return True
+        previous = char
+        i += 1
+    return False
+
+
 def _relayout_flow(text: str, path: tuple, edit) -> str | None:
     """Make a change that a flow collection or a bare value on `path` cannot take in place, by laying out only that
     entry again: the outermost flow collection (a `birth: {...}` entry, a `- {...}` event), or the last value that is
@@ -605,8 +630,9 @@ def _relayout_flow(text: str, path: tuple, edit) -> str | None:
     bom, body = split_bom(text)
     trail = _walk(mapping_root(body), path)
     top = next((i for i in range(1, len(trail)) if getattr(trail[i][1], "flow_style", False)), None)
-    if top is None and len(trail) > 1 and isinstance(trail[-1][1], yaml.ScalarNode) and trail[-1][1].value != "":
-        top = len(trail) - 1
+    last = trail[-1][1]
+    if top is None and len(trail) > 1 and isinstance(last, yaml.ScalarNode) and last.end_mark.index > last.start_mark.index:
+        top = len(trail) - 1  # a bare value (`birth: 1815`), not a blank one
     if top is None:
         return None
     key_node, node = trail[top]
@@ -619,11 +645,15 @@ def _relayout_flow(text: str, path: tuple, edit) -> str | None:
     start = (key_node or node).start_mark.index
     first = _line_start(body, start)
     before = body[first:start]
-    end = body.find("\n", node.end_mark.index)
+    value_end = content_end(body, node)
+    end = body.find("\n", value_end)
     end = len(body) if end == -1 else end - (body[end - 1:end] == "\r")  # a CRLF stays with the line after
-    comment = body[node.end_mark.index:end].strip()
-    if (comment and not comment.startswith("#")) or "#" in body[first:node.end_mark.index]:
+    comment = body[value_end:end].strip()
+    if comment and not comment.startswith("#"):
         return None
+    between = body[key_node.end_mark.index:node.start_mark.index] if key_node is not None else ""
+    if _comment_in(between) or (not isinstance(node, yaml.ScalarNode) and _comment_in(body[node.start_mark.index:value_end])):
+        return None  # a comment of its own that laying the entry out again would drop
     if key_node is not None:
         dash = before.strip() == "-"  # `- cite: [...]`, the first key of a block item
         if before.strip() and not dash:

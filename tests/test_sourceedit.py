@@ -325,3 +325,11 @@ def test_cite_keeps_the_comments_of_a_bare_date_birth(tmp_path, write):
     apply(plan_cite(tmp_path, "census", ["ada.birth"], page="4"))
     text = (tmp_path / "family.yml").read_text()
     assert "# the countess" in text and "# per the register" in text and "source: census" in text
+
+
+@pytest.mark.parametrize("current", ["{}  # none\n", "{ }\n", "---\n{}\n", "# a\n---\n{}\n", "{}\n...\n", "﻿# a\n{}\n"])
+def test_source_add_takes_any_spelling_of_no_sources_yet(tmp_path, write, current):
+    folder(tmp_path, write, sources=None)
+    (tmp_path / "sources.yml").write_text(current, encoding="utf-8")
+    apply(plan_source_add(tmp_path, "Parish"))
+    assert list(load_tree(tmp_path)[0].sources) == ["parish"]
